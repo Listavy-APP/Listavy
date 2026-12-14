@@ -1,10 +1,14 @@
 // Stripe calls for Global Payouts recipients. Test-mode guard is the caller's job (see payout-recipient).
-// v2 APIs take JSON bodies and a Stripe-Version header. The version is the one the Stripe docs tool reports.
+// v2 APIs take JSON bodies and a Stripe-Version header.
+// 2026-10-28.endive is the first version with configuration.recipient.capabilities.bank_accounts (Stripe changelog,
+// "Adds support for Global Payouts capabilities in the Accounts v2 API"). 2026-09-30.preview predates it, so the
+// bank capability was not understood and the AccountLink was refused in test mode.
 
 const API = "https://api.stripe.com";
-export const STRIPE_V2_VERSION = "2026-09-30.preview";
+export const STRIPE_V2_VERSION = "2026-10-28.endive";
 
-// Capability for a bank account outside the US and UK. Unverified for DO: see the PR notes.
+// Bank account capability for cross-border recipients (not US, not UK, not Eurozone). Docs: "Local (cross-border)",
+// configuration.recipient.capabilities.bank_accounts.local. DO is not listed by name: the first test call confirms it.
 export const RECIPIENT_BANK_CAPABILITY = "local";
 
 export type StripeRecipientConfig = { secretKey: string; fetch?: typeof fetch };
