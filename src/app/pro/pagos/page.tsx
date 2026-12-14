@@ -11,6 +11,7 @@ import { getEarningsSummary, getPerformanceSummary } from "@/lib/data/pro-tools"
 import { EarningsSection } from "./EarningsSection";
 import { PayoutDetailsCard } from "./PayoutDetailsCard";
 import { es } from "@/lib/i18n/es";
+import { esRecipient } from "@/lib/i18n/recipient";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export const metadata = { title: es.proPayouts.title };
@@ -55,6 +56,7 @@ export default async function ProPayoutsPage() {
   if (!profile || profile.role !== "pro") redirect("/cuenta");
 
   const payoutDetails = await getPayoutDetails(supabase, profile.id);
+  const { data: globalPayoutsOn } = await supabase.rpc("global_payouts_enabled");
   const [earnings, performance] = await Promise.all([getEarningsSummary(supabase), getPerformanceSummary(supabase)]);
 
   const { data, error } = await supabase
@@ -79,6 +81,7 @@ export default async function ProPayoutsPage() {
       <h1 className="page-title">{es.proPayouts.title}</h1>
       <EarningsSection earnings={earnings} performance={performance} />
       <PayoutDetailsCard proId={profile.id} initial={payoutDetails} />
+      {globalPayoutsOn === true ? <p><Link className="button secondary" href="/pro/pagos/cobros">{esRecipient.title}</Link></p> : null}
       <p className="muted">{es.proPayouts.note}</p>
       {error ? <p className="error" role="alert">{es.proPayouts.failed}</p> : null}
       {!error && rows.length === 0 ? (
