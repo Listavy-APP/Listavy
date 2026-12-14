@@ -19,16 +19,24 @@ export function normalizePhone(input: string): string | null {
  * If WhatsApp cannot deliver (for example, the number has no WhatsApp), retries once by SMS
  * so the user is not locked out. If the SMS attempt also fails, its error is thrown.
  */
-export async function sendWhatsAppCode(supabase: SupabaseClient, phone: string, captchaToken?: string): Promise<void> {
+/**
+ * Captcha for the send. `token` goes to the WhatsApp attempt. Each Turnstile token verifies once,
+ * so the SMS retry needs its own token: `nextToken` must return a fresh one, or throw.
+ * Throwing means no SMS is sent. Callers map an error that mentions "captcha" to the captcha message.
+ */
+export type SendCaptcha = { token: string; nextToken: () => Promise<string> };
+
+export async function sendWhatsAppCode(supabase: SupabaseClient, phone: string, captcha?: SendCaptcha): Promise<void> {
   const whatsapp = await supabase.auth.signInWithOtp({
     phone,
-    options: { channel: "whatsapp", ...(captchaToken ? { captchaToken } : {}) },
+    options: { channel: "whatsapp", ...(captcha ? { captchaToken: captcha.token } : {}) },
   });
   if (!whatsapp.error) return;
 
+  const smsToken = captcha ? await captcha.nextToken() : undefined;
   const sms = await supabase.auth.signInWithOtp({
     phone,
-    options: { channel: "sms", ...(captchaToken ? { captchaToken } : {}) },
+    options: { channel: "sms", ...(smsToken ? { captchaToken: smsToken } : {}) },
   });
   if (sms.error) throw sms.error;
 }

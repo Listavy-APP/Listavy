@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState, type FormEvent } from "react";
-import { normalizePhone, sendWhatsAppCode, verifyWhatsAppCode } from "@/lib/data/auth";
+import { normalizePhone, sendWhatsAppCode, verifyWhatsAppCode, type SendCaptcha } from "@/lib/data/auth";
 import { PhoneField } from "@/components/PhoneField";
 import { DEFAULT_PHONE_COUNTRY, composePhone, phoneLengthError } from "@/lib/domain/countries";
 import { es } from "@/lib/i18n/es";
@@ -39,6 +39,40 @@ export function PhoneLoginForm({ next }: { next: string }) {
   // Turnstile: one token per send. Each send consumes it, so the widget resets after every attempt.
   const [captchaToken, setCaptchaToken] = useState<string | null>(null);
   const [captchaResetKey, setCaptchaResetKey] = useState(0);
+  // Waiting for a fresh token for the SMS retry. Resolved by the widget's next token, rejected on failure or timeout.
+  const freshWaiter = useRef<{ resolve: (t: string) => void; reject: (e: Error) => void; timer: number } | null>(null);
+
+  function settleFreshWaiter(outcome: { token: string } | { error: Error }) {
+    const waiter = freshWaiter.current;
+    if (!waiter) return;
+    freshWaiter.current = null;
+    window.clearTimeout(waiter.timer);
+    if ("token" in outcome) waiter.resolve(outcome.token);
+    else waiter.reject(outcome.error);
+  }
+
+  function onCaptchaToken(token: string | null) {
+    if (token) settleFreshWaiter({ token });
+    setCaptchaToken(token);
+  }
+
+  function onCaptchaFailure() {
+    settleFreshWaiter({ error: new Error("captcha unavailable") });
+    setCaptchaToken(null);
+    setCaptchaResetKey((k) => k + 1);
+    setError(es.login.captchaFailed);
+  }
+
+  /** Re-challenges the widget and resolves with a new token. Fails after 30 s, so the form never hangs. */
+  function requestFreshToken(): Promise<string> {
+    return new Promise<string>((resolve, reject) => {
+      settleFreshWaiter({ error: new Error("captcha unavailable") });
+      const timer = window.setTimeout(() => settleFreshWaiter({ error: new Error("captcha unavailable") }), 30000);
+      freshWaiter.current = { resolve, reject, timer };
+      setCaptchaToken(null);
+      setCaptchaResetKey((k) => k + 1);
+    });
+  }
   // Ref, not state: a second submit in the same tick must see the lock at once.
   const inFlight = useRef(false);
   // Set once the code is verified. A one-time code cannot be verified twice, so a retry after a
@@ -70,13 +104,17 @@ export function PhoneLoginForm({ next }: { next: string }) {
       setError(es.login.captchaFailed);
       return;
     }
+    // Token A goes to the WhatsApp attempt. The SMS retry gets its own token via requestFreshToken.
     const token = captchaToken;
     setCaptchaToken(null);
     setCaptchaResetKey((k) => k + 1);
+    const captcha: SendCaptcha | undefined = TURNSTILE_SITE_KEY && token
+      ? { token, nextToken: requestFreshToken }
+      : undefined;
     inFlight.current = true;
     setBusy(true);
     try {
-      await sendWhatsAppCode(createSupabaseBrowserClient(), normalized, token ?? undefined);
+      await sendWhatsAppCode(createSupabaseBrowserClient(), normalized, captcha);
       setPhone(normalized);
       setStep("code");
     } catch (err) {
@@ -85,6 +123,11 @@ export function PhoneLoginForm({ next }: { next: string }) {
     } finally {
       inFlight.current = false;
       setBusy(false);
+      // Every token is single-use. Re-challenge so the next attempt has one ready.
+      if (TURNSTILE_SITE_KEY) {
+        setCaptchaToken(null);
+        setCaptchaResetKey((k) => k + 1);
+      }
     }
   }
 
@@ -195,15 +238,7 @@ export function PhoneLoginForm({ next }: { next: string }) {
       <p className="muted">{es.phoneField.hint}</p>
       <AcceptLegal kind="client" checked={accepted} onChange={setAccepted} />
       {error && <p id="phone-send-error" className="error" role="alert">{error}</p>}
-      <TurnstileField
-        onToken={setCaptchaToken}
-        onFailure={() => {
-          setCaptchaToken(null);
-          setCaptchaResetKey((k) => k + 1);
-          setError(es.login.captchaFailed);
-        }}
-        resetKey={captchaResetKey}
-      />
+      <TurnstileField onToken={onCaptchaToken} onFailure={onCaptchaFailure} resetKey={captchaResetKey} />
       <button className="button" type="submit" disabled={busy || (!!TURNSTILE_SITE_KEY && !captchaToken)} aria-label={busy ? undefined : es.login.sendCodeWhatsApp}>
         {busy ? es.login.sending : (
           <>
