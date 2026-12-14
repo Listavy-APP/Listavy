@@ -34,7 +34,7 @@ function constantTimeEqual(a: string, b: string): boolean {
 }
 
 // Stripe-Signature: t=<unix>,v1=<hex>[,v1=<hex>]. Signed payload is "<t>.<raw body>".
-async function signatureValid(raw: string, header: string, secret: string, nowSeconds: number): Promise<boolean> {
+export async function signatureValid(raw: string, header: string, secret: string, nowSeconds: number): Promise<boolean> {
   let t = "";
   const sigs: string[] = [];
   for (const part of header.split(",")) {
