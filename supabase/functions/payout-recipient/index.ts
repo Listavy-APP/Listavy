@@ -21,7 +21,8 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json({ error: "Método no permitido." }, 405);
 
-  const stripeKey = Deno.env.get("STRIPE_SECRET_KEY") ?? "";
+  // Global Payouts testing needs a general sandbox; use its key when set. Otherwise fall back to the platform key.
+  const stripeKey = Deno.env.get("STRIPE_PAYOUTS_SANDBOX_KEY") || Deno.env.get("STRIPE_SECRET_KEY") || "";
   if (!stripeKey.startsWith("sk_test_")) return json({ error: "Cobros no disponibles." }, 503);
 
   const appUrl = Deno.env.get("APP_URL") ?? "https://listavy-listavy.vercel.app";
