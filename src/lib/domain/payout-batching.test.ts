@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   decideBatch, routeClawback, payoutBatchIdempotencyKey, checkFunding,
   BATCH_THRESHOLD_DOP, IMMEDIATE_SINGLE_DOP,
-  sumEstimatedFeesMinor, parseFxRate, fundingRequiredMinor, NOT_CANCELABLE_CODE,
+  sumEstimatedFeesMinor, parseFxRate, fundingRequiredMinor, NOT_CANCELABLE_CODE, cancelSweepDecision,
 } from "../../../supabase/functions/_shared/payments/payout-batching.ts";
 
 const check = (name: string, fn: () => void) => {
@@ -161,4 +161,12 @@ check("funding total is the debit plus every fee", () => {
 });
 check("not-cancelable code is the one the sweep treats as already canceled", () => {
   assert.equal(NOT_CANCELABLE_CODE, "payout_intent_not_cancelable");
+});
+check("cancel sweep: an already-canceled intent clears the link", () => {
+  assert.deepEqual(cancelSweepDecision("canceled"), { clear: true, result: "intent_already_canceled" });
+});
+check("cancel sweep: a posted intent is a conflict and keeps the link", () => {
+  assert.deepEqual(cancelSweepDecision("posted"), { clear: false, result: "cancel_conflict" });
+  assert.deepEqual(cancelSweepDecision("pending"), { clear: false, result: "cancel_conflict" });
+  assert.deepEqual(cancelSweepDecision(null), { clear: false, result: "cancel_conflict" });
 });

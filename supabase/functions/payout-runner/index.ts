@@ -1,7 +1,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import {
   checkFunding, decideBatch, payoutBatchIdempotencyKey, availableMinorFrom, batchStatusFromIntent,
-  sumEstimatedFeesMinor, parseFxRate, fundingRequiredMinor, NOT_CANCELABLE_CODE,
+  sumEstimatedFeesMinor, parseFxRate, fundingRequiredMinor, NOT_CANCELABLE_CODE, cancelSweepDecision,
 } from "../_shared/payments/payout-batching.ts";
 import {
   createPayoutIntent, confirmPayoutIntent, cancelPayoutIntent, retrievePayoutIntent, retrieveFinancialAccount, pick,
@@ -52,18 +52,27 @@ Deno.serve(async (req: Request) => {
     const batchId = b.id as string;
     const piId = b.payout_intent_id as string;
     try {
-      let result = "intent_canceled";
+      let decision: { clear: boolean; result: string } = { clear: true, result: "intent_canceled" };
       try {
         await cancelPayoutIntent(cfg, piId, `payout-batch-${batchId}:cancel`);
       } catch (cancelErr) {
-        // Already canceled at Stripe (sandbox proof): the goal is met, so clear the link and stop retrying.
         if (!(cancelErr instanceof StripeV2Error && cancelErr.code === NOT_CANCELABLE_CODE)) throw cancelErr;
-        result = "intent_already_canceled";
+        // The code covers both already-canceled and already-posted. Retrieve the intent before deciding.
+        const current = await retrievePayoutIntent(cfg, piId);
+        decision = cancelSweepDecision(typeof current.status === "string" ? current.status : null);
+        if (!decision.clear) {
+          // Dispute-vs-confirm race: money may have moved. Leave the link and the batch for manual handling.
+          results.push({ pro_id: b.pro_id as string, result: decision.result, batch_id: batchId,
+            detail: `intent_status:${String(current.status ?? "unknown")}` });
+          continue;
+        }
       }
-      const { error: clearErr } = await admin.from("payout_batches").update({ payout_intent_id: null })
-        .eq("id", batchId).eq("status", "canceled");
-      if (clearErr) throw new Error(clearErr.message);
-      results.push({ pro_id: b.pro_id as string, result, batch_id: batchId });
+      if (decision.clear) {
+        const { error: clearErr } = await admin.from("payout_batches").update({ payout_intent_id: null })
+          .eq("id", batchId).eq("status", "canceled");
+        if (clearErr) throw new Error(clearErr.message);
+      }
+      results.push({ pro_id: b.pro_id as string, result: decision.result, batch_id: batchId });
     } catch (e) {
       results.push({ pro_id: b.pro_id as string, result: "cancel_failed", batch_id: batchId, detail: errText(e) });
     }

@@ -126,3 +126,14 @@ export function parseFxRate(rates: unknown, fromCurrency: string): number | null
 export function fundingRequiredMinor(debitedMinor: number, feesMinor: number): number {
   return debitedMinor + feesMinor;
 }
+
+/**
+ * Decides the sweep outcome after payout_intent_not_cancelable. That code covers both an intent already canceled
+ * and an intent already posted, so the intent is retrieved first. Only "canceled" clears the link. Anything else
+ * is a conflict: the link stays and the batch is left for manual handling.
+ */
+export function cancelSweepDecision(intentStatus: string | null): { clear: true; result: "intent_already_canceled" } | { clear: false; result: "cancel_conflict" } {
+  return intentStatus === "canceled"
+    ? { clear: true, result: "intent_already_canceled" }
+    : { clear: false, result: "cancel_conflict" };
+}
