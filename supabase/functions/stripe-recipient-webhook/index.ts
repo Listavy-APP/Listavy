@@ -3,6 +3,7 @@ import { signatureValid } from "../_shared/payments/stripe.ts";
 import { globalPayoutsOn, syncRecipient } from "../_shared/payments/recipient-sync.ts";
 import { batchStatusFromIntent, batchStatusFromOutbound } from "../_shared/payments/payout-batching.ts";
 import { pick, retrieveOutboundPayment, retrievePayoutIntent } from "../_shared/payments/payouts.ts";
+import { resolvePayoutKey, resolveWebhookSecret } from "../_shared/payments/payout-mode.ts";
 
 // Stripe v2 events for recipient accounts. Verifies the signature, then re-reads the recipient from Stripe.
 // Events are thin: they name the account, and the status comes from a fresh retrieve.
@@ -18,9 +19,14 @@ const MONEY = /^v2\.money_management\./;
 Deno.serve(async (req: Request) => {
   if (req.method !== "POST") return new Response("method not allowed", { status: 405 });
 
-  const secret = Deno.env.get("STRIPE_RECIPIENT_WEBHOOK_SECRET") ?? "";
-  const stripeKey = Deno.env.get("STRIPE_SECRET_KEY") ?? "";
-  if (!secret.startsWith("whsec_") || !stripeKey.startsWith("sk_test_")) return new Response("not configured", { status: 503 });
+  // Secret: live secret when set, else the existing one. Key: live key when set, else the platform key as test.
+  const secret = resolveWebhookSecret({
+    live: Deno.env.get("STRIPE_RECIPIENT_WEBHOOK_SECRET_LIVE"),
+    fallback: Deno.env.get("STRIPE_RECIPIENT_WEBHOOK_SECRET"),
+  });
+  const resolved = resolvePayoutKey({ live: Deno.env.get("STRIPE_PAYOUTS_LIVE_KEY"), test: Deno.env.get("STRIPE_SECRET_KEY") });
+  if (!secret.startsWith("whsec_") || !resolved.ok) return new Response("not configured", { status: 503 });
+  const stripeKey = resolved.key;
 
   const raw = await req.text();
   if (!(await signatureValid(raw, req.headers.get("stripe-signature") ?? "", secret, Date.now() / 1000))) {

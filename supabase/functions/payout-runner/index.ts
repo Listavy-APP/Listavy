@@ -3,6 +3,7 @@ import {
   checkFunding, decideBatch, payoutBatchIdempotencyKey, availableMinorFrom, batchStatusFromIntent,
   sumEstimatedFeesMinor, parseFxRate, fundingRequiredMinor, NOT_CANCELABLE_CODE, cancelSweepDecision,
 } from "../_shared/payments/payout-batching.ts";
+import { resolvePayoutKey, financialAccountMatchesMode } from "../_shared/payments/payout-mode.ts";
 import {
   createPayoutIntent, confirmPayoutIntent, cancelPayoutIntent, retrievePayoutIntent, retrieveFinancialAccount, pick,
 } from "../_shared/payments/payouts.ts";
@@ -24,11 +25,27 @@ type Cfg = { secretKey: string };
 Deno.serve(async (req: Request) => {
   if (req.method !== "POST") return json({ error: "Método no permitido." }, 405);
 
-  // Test-only guard, same as payout-recipient. Sandbox key first, platform key second.
-  const stripeKey = Deno.env.get("STRIPE_PAYOUTS_SANDBOX_KEY") || Deno.env.get("STRIPE_SECRET_KEY") || "";
-  if (!stripeKey.startsWith("sk_test_")) return json({ error: "Pagos no disponibles." }, 503);
+  // Key rule (payout-mode.ts): live key when set, else sandbox key, else platform key as test.
+  const resolved = resolvePayoutKey({
+    live: Deno.env.get("STRIPE_PAYOUTS_LIVE_KEY"),
+    test: Deno.env.get("STRIPE_PAYOUTS_SANDBOX_KEY") || Deno.env.get("STRIPE_SECRET_KEY"),
+  });
+  if (!resolved.ok) return json({ error: "Pagos no disponibles." }, 503);
   const financialAccount = Deno.env.get("PAYOUTS_FINANCIAL_ACCOUNT_ID") ?? "";
   if (!financialAccount.startsWith("fa_")) return json({ error: "Cuenta de envío no configurada." }, 503);
+
+  // Live only: the financial account must be a live account. A test account with a live key refuses to run.
+  if (resolved.mode === "live") {
+    let account: Record<string, unknown>;
+    try {
+      account = await retrieveFinancialAccount({ secretKey: resolved.key }, financialAccount);
+    } catch {
+      return json({ error: "Cuenta de envío no verificada." }, 503);
+    }
+    if (!financialAccountMatchesMode(account, "live")) {
+      return json({ error: "Cuenta de envío no coincide con el modo en vivo." }, 503);
+    }
+  }
 
   const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
     auth: { persistSession: false },
@@ -40,7 +57,7 @@ Deno.serve(async (req: Request) => {
   const { data: flag } = await admin.from("platform_settings").select("value").eq("key", "global_payouts_sending_enabled").maybeSingle();
   if ((flag?.value as { enabled?: boolean } | undefined)?.enabled !== true) return json({ skipped: "sending_off" });
 
-  const cfg: Cfg = { secretKey: stripeKey };
+  const cfg: Cfg = { secretKey: resolved.key };
   const results: Summary[] = [];
 
   // 0. Sweep: batches canceled from SQL (dispute clawback) may still hold an unconfirmed Stripe PayoutIntent.
