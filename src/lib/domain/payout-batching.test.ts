@@ -84,3 +84,44 @@ check("underfunded account returns a shortfall, never a silent pass", () => {
 check("exactly funded account passes", () => {
   assert.deepEqual(checkFunding(5000, 5000), { ok: true });
 });
+
+import {
+  batchStatusFromIntent, batchStatusFromOutbound, availableMinorFrom,
+} from "../../../supabase/functions/_shared/payments/payout-batching.ts";
+
+check("intent pending, processing and posted keep the batch pending", () => {
+  for (const s of ["pending", "processing", "posted"]) {
+    assert.deepEqual(batchStatusFromIntent({ status: s }), { status: "pending" });
+  }
+});
+
+check("intent requires_action with handle_failure fails the batch with its reason", () => {
+  assert.deepEqual(
+    batchStatusFromIntent({ status: "requires_action", nextActionType: "handle_failure", failureReason: "insufficient_funds" }),
+    { status: "failed", reason: "insufficient_funds" },
+  );
+});
+
+check("intent requires_action with confirm stays quoted", () => {
+  assert.deepEqual(batchStatusFromIntent({ status: "requires_action", nextActionType: "confirm" }), { status: "quoted" });
+});
+
+check("unknown intent state changes nothing", () => {
+  assert.equal(batchStatusFromIntent({ status: "something_new" }), null);
+});
+
+check("outbound posted is paid, failed and returned map to their own statuses", () => {
+  assert.deepEqual(batchStatusFromOutbound({ status: "posted" }), { status: "paid" });
+  assert.deepEqual(batchStatusFromOutbound({ status: "failed" }), { status: "failed" });
+  assert.deepEqual(batchStatusFromOutbound({ status: "returned" }), { status: "returned" });
+});
+
+check("outbound under_review changes nothing", () => {
+  assert.equal(batchStatusFromOutbound({ status: "under_review" }), null);
+});
+
+check("balance is read only from a recognized shape, otherwise null (fail safe)", () => {
+  assert.equal(availableMinorFrom({ balance: { cash: { usd: 12345 } } }, "usd"), 12345);
+  assert.equal(availableMinorFrom({ balance: { cash: { usd: "12345" } } }, "usd"), null);
+  assert.equal(availableMinorFrom({}, "usd"), null);
+});

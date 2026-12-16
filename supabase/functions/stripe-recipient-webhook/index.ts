@@ -1,6 +1,8 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { signatureValid } from "../_shared/payments/stripe.ts";
 import { globalPayoutsOn, syncRecipient } from "../_shared/payments/recipient-sync.ts";
+import { batchStatusFromIntent, batchStatusFromOutbound } from "../_shared/payments/payout-batching.ts";
+import { pick, retrieveOutboundPayment, retrievePayoutIntent } from "../_shared/payments/payouts.ts";
 
 // Stripe v2 events for recipient accounts. Verifies the signature, then re-reads the recipient from Stripe.
 // Events are thin: they name the account, and the status comes from a fresh retrieve.
@@ -10,7 +12,8 @@ function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 }
 
-const RELEVANT = /^v2\.core\.account(_link)?[\[.]/;
+const RELEVANT = /^v2\.(core\.account(_link)?|money_management\.(payout_intent|outbound_payment))[\[.]/;
+const MONEY = /^v2\.money_management\./;
 
 Deno.serve(async (req: Request) => {
   if (req.method !== "POST") return new Response("method not allowed", { status: 405 });
@@ -27,14 +30,56 @@ Deno.serve(async (req: Request) => {
   const event = JSON.parse(raw) as { id?: string; type?: string; related_object?: { id?: string }; data?: { object?: { id?: string } } };
   if (!event.type || !RELEVANT.test(event.type)) return json({ received: true, ignored: event.type ?? null });
 
-  const accountId = event.related_object?.id ?? event.data?.object?.id ?? null;
-  if (!accountId || !accountId.startsWith("acct_")) return json({ received: true, ignored: "no account" });
-
   const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
     auth: { persistSession: false },
   });
+
+  // Payout events: the object is re-read from Stripe. The payload's status is never trusted.
+  if (MONEY.test(event.type)) {
+    const objId = event.related_object?.id ?? event.data?.object?.id ?? null;
+    if (!objId) return json({ received: true, ignored: "no object" });
+    return json({ received: true, ...(await applyPayoutEvent(admin, { secretKey: stripeKey }, event.type, objId)) });
+  }
+
+  const accountId = event.related_object?.id ?? event.data?.object?.id ?? null;
+  if (!accountId || !accountId.startsWith("acct_")) return json({ received: true, ignored: "no account" });
+
   if (!(await globalPayoutsOn(admin))) return json({ received: true, ignored: "flag off" });
 
   const synced = await syncRecipient(admin, { secretKey: stripeKey }, accountId);
   return json({ received: true, status: synced?.status ?? null });
 });
+
+type Admin = Parameters<typeof syncRecipient>[0];
+
+/** Applies a PayoutIntent or OutboundPayment event to its batch. Ignores objects that are not ours. */
+async function applyPayoutEvent(admin: Admin, cfg: { secretKey: string }, type: string, objId: string) {
+  if (type.includes(".payout_intent.")) {
+    const pi = await retrievePayoutIntent(cfg, objId);
+    const { data: batch } = await admin.from("payout_batches").select("id").eq("payout_intent_id", objId).maybeSingle();
+    if (!batch) return { ignored: "no batch" };
+    const mapped = batchStatusFromIntent({
+      status: String(pi.status),
+      nextActionType: (pick(pi, "next_action.type") as string | undefined) ?? null,
+      failureReason: (pick(pi, "next_action.handle_failure.failure_reason") as string | undefined) ?? null,
+    });
+    const outbound = pick(pi, "latest_payout.outbound_payment");
+    const fields = {
+      raw: pi,
+      ...(mapped?.reason ? { failure_reason: mapped.reason } : {}),
+      ...(typeof outbound === "string" ? { outbound_payment_id: outbound } : {}),
+    };
+    if (!mapped) return { status: null }; // no batch change; the status is never overwritten here
+    const { error } = await admin.rpc("set_payout_batch_status", { p_batch: batch.id, p_status: mapped.status, p_fields: fields });
+    if (error) throw new Error(error.message);
+    return { status: mapped.status };
+  }
+
+  const op = await retrieveOutboundPayment(cfg, objId);
+  const mapped = batchStatusFromOutbound({ status: String(op.status) });
+  const { data: batch } = await admin.from("payout_batches").select("id").eq("outbound_payment_id", objId).maybeSingle();
+  if (!batch || !mapped) return { ignored: batch ? "no change" : "no batch" };
+  const { error } = await admin.rpc("set_payout_batch_status", { p_batch: batch.id, p_status: mapped.status, p_fields: { raw: op } });
+  if (error) throw new Error(error.message);
+  return { status: mapped.status };
+}

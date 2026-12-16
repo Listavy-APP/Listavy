@@ -53,3 +53,43 @@ export function checkFunding(availableDop: number, requiredDop: number): Funding
   if (availableDop >= requiredDop) return { ok: true };
   return { ok: false, shortfallDop: requiredDop - availableDop };
 }
+
+// ---- State mapping from Stripe objects to batch status. Pure: the caller passes fields read from a fresh retrieve. ----
+
+export type IntentView = { status: string; nextActionType?: string | null; failureReason?: string | null };
+export type OutboundView = { status: string };
+
+/** Maps a PayoutIntent to a batch status. Returns null when the intent says nothing that changes the batch. */
+export function batchStatusFromIntent(v: IntentView): { status: BatchStatus; reason?: string } | null {
+  if (v.status === "canceled") return { status: "canceled" };
+  if (v.status === "requires_action" && v.nextActionType === "handle_failure") {
+    return { status: "failed", reason: v.failureReason ?? "handle_failure" };
+  }
+  if (v.status === "requires_action" && v.nextActionType === "confirm") return { status: "quoted" };
+  if (v.status === "pending" || v.status === "processing" || v.status === "posted") return { status: "pending" };
+  return null;
+}
+
+/** Maps an OutboundPayment (one attempt) to a batch status. Null means no change. */
+export function batchStatusFromOutbound(v: OutboundView): { status: BatchStatus } | null {
+  switch (v.status) {
+    case "posted": return { status: "paid" };
+    case "failed": return { status: "failed" };
+    case "returned": return { status: "returned" };
+    case "canceled": return { status: "canceled" };
+    case "created":
+    case "processing": return { status: "pending" };
+    default: return null; // under_review and unknown states change nothing
+  }
+}
+
+/**
+ * Reads the available balance (minor units) of a currency from a financial account object. Returns null when the
+ * shape is not recognized. The caller treats null as underfunded: fail safe, never send on an unknown balance.
+ */
+export function availableMinorFrom(account: Record<string, unknown>, currency: string): number | null {
+  const balance = account["balance"] as Record<string, unknown> | undefined;
+  const cash = balance?.["cash"] as Record<string, unknown> | undefined;
+  const value = cash?.[currency.toLowerCase()];
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
