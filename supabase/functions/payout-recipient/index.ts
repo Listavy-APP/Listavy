@@ -1,6 +1,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { createAccountLink, createRecipient, StripeV2Error } from "../_shared/payments/recipient.ts";
 import { globalPayoutsOn, syncRecipient } from "../_shared/payments/recipient-sync.ts";
+import { resolvePayoutKey } from "../_shared/payments/payout-mode.ts";
 
 // Global Payouts recipient setup for the signed-in pro. Test mode only.
 // action "start": creates the recipient if none exists, then mints a hosted collection link and returns it.
@@ -21,9 +22,13 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json({ error: "Método no permitido." }, 405);
 
-  // Global Payouts testing needs a general sandbox; use its key when set. Otherwise fall back to the platform key.
-  const stripeKey = Deno.env.get("STRIPE_PAYOUTS_SANDBOX_KEY") || Deno.env.get("STRIPE_SECRET_KEY") || "";
-  if (!stripeKey.startsWith("sk_test_")) return json({ error: "Cobros no disponibles." }, 503);
+  // Key rule (payout-mode.ts): live key when set, else sandbox key, else platform key as test.
+  const resolved = resolvePayoutKey({
+    live: Deno.env.get("STRIPE_PAYOUTS_LIVE_KEY"),
+    test: Deno.env.get("STRIPE_PAYOUTS_SANDBOX_KEY") || Deno.env.get("STRIPE_SECRET_KEY"),
+  });
+  if (!resolved.ok) return json({ error: "Cobros no disponibles." }, 503);
+  const stripeKey = resolved.key;
 
   const appUrl = Deno.env.get("APP_URL") ?? "https://listavy-listavy.vercel.app";
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
