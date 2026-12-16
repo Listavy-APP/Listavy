@@ -9,6 +9,8 @@ import { getCurrentProfile } from "@/lib/data/profiles";
 import { getPayoutDetails } from "@/lib/data/payouts";
 import { getEarningsSummary, getPerformanceSummary } from "@/lib/data/pro-tools";
 import { EarningsSection } from "./EarningsSection";
+import { PayoutQueueSection } from "./PayoutQueueSection";
+import { getProPayoutView } from "@/lib/data/payout-queue";
 import { PayoutDetailsCard } from "./PayoutDetailsCard";
 import { es } from "@/lib/i18n/es";
 import { esRecipient } from "@/lib/i18n/recipient";
@@ -81,6 +83,7 @@ export default async function ProPayoutsPage() {
       <h1 className="page-title">{es.proPayouts.title}</h1>
       <EarningsSection earnings={earnings} performance={performance} />
       <PayoutDetailsCard proId={profile.id} initial={payoutDetails} />
+      <PayoutQueueSection view={await getProPayoutView(supabase)} />
       {globalPayoutsOn === true ? <p><Link className="button secondary" href="/pro/pagos/cobros">{esRecipient.title}</Link></p> : null}
       <p className="muted">{es.proPayouts.note}</p>
       {error ? <p className="error" role="alert">{es.proPayouts.failed}</p> : null}

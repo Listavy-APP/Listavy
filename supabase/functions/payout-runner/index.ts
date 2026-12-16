@@ -69,18 +69,18 @@ Deno.serve(async (req: Request) => {
       const { data: opened, error: openErr } = await admin.rpc("open_payout_batch", { p_pro: proId });
       if (openErr) throw new Error(openErr.message);
       const batch = Array.isArray(opened) ? opened[0] : opened;
-      if (!batch?.batch_id) { results.push({ pro_id: proId, result: "nothing_open" }); continue; }
+      if (!batch?.new_batch_id) { results.push({ pro_id: proId, result: "nothing_open" }); continue; }
 
       const { data: rec } = await admin.from("pro_payout_recipients").select("recipient_account_id, status")
         .eq("pro_id", proId).maybeSingle();
       if (!rec || rec.status !== "ready") {
-        await setStatus(admin, batch.batch_id, "failed", { failure_reason: "recipient_not_ready" });
-        results.push({ pro_id: proId, result: "failed", batch_id: batch.batch_id, detail: "recipient_not_ready" });
+        await setStatus(admin, batch.new_batch_id, "failed", { failure_reason: "recipient_not_ready" });
+        results.push({ pro_id: proId, result: "failed", batch_id: batch.new_batch_id, detail: "recipient_not_ready" });
         continue;
       }
 
-      results.push(await quoteBatch(admin, cfg, financialAccount, batch.batch_id, proId,
-        rec.recipient_account_id as string, Number(batch.total_dop)));
+      results.push(await quoteBatch(admin, cfg, financialAccount, batch.new_batch_id, proId,
+        rec.recipient_account_id as string, Number(batch.new_total_dop)));
     } catch (e) {
       results.push({ pro_id: proId, result: "error", detail: errText(e) });
     }

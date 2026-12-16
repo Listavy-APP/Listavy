@@ -84,12 +84,14 @@ export function batchStatusFromOutbound(v: OutboundView): { status: BatchStatus 
 }
 
 /**
- * Reads the available balance (minor units) of a currency from a financial account object. Returns null when the
- * shape is not recognized. The caller treats null as underfunded: fail safe, never send on an unknown balance.
+ * Reads the available balance (minor units) of a currency from a financial account object, shape
+ * balance.available.<currency>.value (Sam's sandbox probe). Returns null when the shape is not recognized.
+ * The caller treats null as underfunded: fail safe, never send on an unknown balance.
  */
 export function availableMinorFrom(account: Record<string, unknown>, currency: string): number | null {
   const balance = account["balance"] as Record<string, unknown> | undefined;
-  const cash = balance?.["cash"] as Record<string, unknown> | undefined;
-  const value = cash?.[currency.toLowerCase()];
+  const available = balance?.["available"] as Record<string, unknown> | undefined;
+  const entry = available?.[currency.toLowerCase()] as Record<string, unknown> | undefined;
+  const value = entry?.["value"];
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }

@@ -120,8 +120,13 @@ check("outbound under_review changes nothing", () => {
   assert.equal(batchStatusFromOutbound({ status: "under_review" }), null);
 });
 
-check("balance is read only from a recognized shape, otherwise null (fail safe)", () => {
-  assert.equal(availableMinorFrom({ balance: { cash: { usd: 12345 } } }, "usd"), 12345);
-  assert.equal(availableMinorFrom({ balance: { cash: { usd: "12345" } } }, "usd"), null);
+check("balance is read from balance.available.<currency>.value (probe shape)", () => {
+  const acct = { balance: { available: { usd: { value: 12345, currency: "usd" } } } };
+  assert.equal(availableMinorFrom(acct, "usd"), 12345);
+});
+
+check("an unrecognized balance shape is null (fail safe)", () => {
+  assert.equal(availableMinorFrom({ balance: { cash: { usd: 12345 } } }, "usd"), null);
+  assert.equal(availableMinorFrom({ balance: { available: { usd: { value: "12345" } } } }, "usd"), null);
   assert.equal(availableMinorFrom({}, "usd"), null);
 });

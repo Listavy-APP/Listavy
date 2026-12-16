@@ -118,7 +118,7 @@ grant execute on function public.enqueue_payout_item(uuid, uuid, integer) to ser
 -- Opens a batch from all open items for one pro (not pulled, not in a batch). Locks them so a concurrent run
 -- cannot batch the same item twice. Returns no row when the open total is not positive.
 create or replace function public.open_payout_batch(p_pro uuid)
-returns table (batch_id uuid, total_dop integer)
+returns table (new_batch_id uuid, new_total_dop integer)
 language plpgsql
 security definer
 set search_path to ''
@@ -127,13 +127,13 @@ declare
   v_total integer;
   v_batch uuid;
 begin
-  perform 1 from public.payout_queue_items
-   where pro_id = p_pro and batch_id is null and pulled_at is null
+  perform 1 from public.payout_queue_items q
+   where q.pro_id = p_pro and q.batch_id is null and q.pulled_at is null
    for update;
 
-  select coalesce(sum(amount_dop), 0) into v_total
-    from public.payout_queue_items
-   where pro_id = p_pro and batch_id is null and pulled_at is null;
+  select coalesce(sum(q.amount_dop), 0) into v_total
+    from public.payout_queue_items q
+   where q.pro_id = p_pro and q.batch_id is null and q.pulled_at is null;
 
   if v_total <= 0 then return; end if;
 
@@ -141,15 +141,15 @@ begin
   values (p_pro, 'quoted', v_total)
   returning id into v_batch;
 
-  update public.payout_queue_items
+  update public.payout_queue_items q
      set batch_id = v_batch
-   where pro_id = p_pro and batch_id is null and pulled_at is null;
+   where q.pro_id = p_pro and q.batch_id is null and q.pulled_at is null;
 
   perform public.admin_log('payout_batch_status', v_batch,
     jsonb_build_object('batch_id', v_batch, 'pro_id', p_pro, 'status', 'quoted', 'total_dop', v_total));
 
-  batch_id := v_batch;
-  total_dop := v_total;
+  new_batch_id := v_batch;
+  new_total_dop := v_total;
   return next;
 end;
 $$;
