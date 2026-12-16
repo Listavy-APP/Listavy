@@ -19,16 +19,24 @@ export function normalizePhone(input: string): string | null {
  * If WhatsApp cannot deliver (for example, the number has no WhatsApp), retries once by SMS
  * so the user is not locked out. If the SMS attempt also fails, its error is thrown.
  */
-export async function sendWhatsAppCode(supabase: SupabaseClient, phone: string): Promise<void> {
+/**
+ * Captcha for the send. `token` goes to the WhatsApp attempt. Each Turnstile token verifies once,
+ * so the SMS retry needs its own token: `nextToken` must return a fresh one, or throw.
+ * Throwing means no SMS is sent. Callers map an error that mentions "captcha" to the captcha message.
+ */
+export type SendCaptcha = { token: string; nextToken: () => Promise<string> };
+
+export async function sendWhatsAppCode(supabase: SupabaseClient, phone: string, captcha?: SendCaptcha): Promise<void> {
   const whatsapp = await supabase.auth.signInWithOtp({
     phone,
-    options: { channel: "whatsapp" },
+    options: { channel: "whatsapp", ...(captcha ? { captchaToken: captcha.token } : {}) },
   });
   if (!whatsapp.error) return;
 
+  const smsToken = captcha ? await captcha.nextToken() : undefined;
   const sms = await supabase.auth.signInWithOtp({
     phone,
-    options: { channel: "sms" },
+    options: { channel: "sms", ...(smsToken ? { captchaToken: smsToken } : {}) },
   });
   if (sms.error) throw sms.error;
 }
@@ -47,10 +55,14 @@ export async function verifyWhatsAppCode(
  * shouldCreateUser is false, so an unknown email never creates an account.
  * Returns "no_account" when no account has this email. Any other failure is thrown.
  */
-export async function sendEmailLoginCode(supabase: SupabaseClient, email: string): Promise<"sent" | "no_account"> {
+export async function sendEmailLoginCode(
+  supabase: SupabaseClient,
+  email: string,
+  captchaToken?: string,
+): Promise<"sent" | "no_account"> {
   const { error } = await supabase.auth.signInWithOtp({
     email,
-    options: { shouldCreateUser: false },
+    options: { shouldCreateUser: false, ...(captchaToken ? { captchaToken } : {}) },
   });
   if (!error) return "sent";
   if (/signups? not allowed|user not found|not found/i.test(error.message)) return "no_account";

@@ -240,6 +240,7 @@ export const es = {
     emailLabel: "Correo electrónico",
     emailLoginHint: "Funciona con un correo que ya verificaste en tu cuenta.",
     emailInvalid: "Escribe un correo válido.",
+    captchaFailed: "No pudimos verificar que eres humano. Inténtalo de nuevo.",
     emailNoAccount: "No pudimos entrar con ese correo. Solo puedes entrar con un correo que ya verificaste en tu cuenta. Entra con tu teléfono y verifica tu correo en Cuenta → Correo.",
     emailPromptTitle: "Agrega tu correo",
     emailPromptBody: "Si pierdes acceso a tu teléfono, podrás entrar con tu correo. También ahí recibirás tus recibos.",

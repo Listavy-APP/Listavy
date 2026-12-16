@@ -6,6 +6,7 @@ import { es } from "@/lib/i18n/es";
 import { createSupabaseBrowserClient } from "@/lib/supabase/browser";
 import { recordLegalAcceptance } from "@/lib/data/legal";
 import { AcceptLegal } from "@/components/AcceptLegal";
+import { TURNSTILE_SITE_KEY, TurnstileField } from "@/components/TurnstileField";
 
 type Step = "email" | "code";
 
@@ -29,6 +30,9 @@ export function EmailLoginForm({ next }: { next: string }) {
   const inFlight = useRef(false);
   // Set once the code is verified, so a retry after a failed acceptance write skips verification.
   const verified = useRef(false);
+  // Turnstile: one token per send. Each send consumes it, so the widget resets after every attempt.
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const [captchaResetKey, setCaptchaResetKey] = useState(0);
 
   async function onSendCode(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -43,10 +47,17 @@ export function EmailLoginForm({ next }: { next: string }) {
       setError(es.legal.acceptRequired);
       return;
     }
+    if (TURNSTILE_SITE_KEY && !captchaToken) {
+      setError(es.login.captchaFailed);
+      return;
+    }
+    const token = captchaToken;
+    setCaptchaToken(null);
+    setCaptchaResetKey((k) => k + 1);
     inFlight.current = true;
     setBusy(true);
     try {
-      const result = await sendEmailLoginCode(createSupabaseBrowserClient(), normalized);
+      const result = await sendEmailLoginCode(createSupabaseBrowserClient(), normalized, token ?? undefined);
       if (result === "no_account") {
         setError(es.login.emailNoAccount);
         return;
@@ -54,8 +65,9 @@ export function EmailLoginForm({ next }: { next: string }) {
       setSentTo(normalized);
       setCode("");
       setStep("code");
-    } catch {
-      setError(es.login.sendFailed);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "";
+      setError(/captcha/i.test(message) ? es.login.captchaFailed : es.login.sendFailed);
     } finally {
       inFlight.current = false;
       setBusy(false);
@@ -153,7 +165,16 @@ export function EmailLoginForm({ next }: { next: string }) {
       <p className="muted">{es.login.emailLoginHint}</p>
       <AcceptLegal kind="client" checked={accepted} onChange={setAccepted} />
       {error && <p id="emailloginform-error-2" className="error" role="alert">{error}</p>}
-      <button className="button" type="submit" disabled={busy || !email.trim()}>
+      <TurnstileField
+        onToken={setCaptchaToken}
+        onFailure={() => {
+          setCaptchaToken(null);
+          setCaptchaResetKey((k) => k + 1);
+          setError(es.login.captchaFailed);
+        }}
+        resetKey={captchaResetKey}
+      />
+      <button className="button" type="submit" disabled={busy || !email.trim() || (!!TURNSTILE_SITE_KEY && !captchaToken)}>
         {busy ? es.login.sending : es.login.emailSendCode}
       </button>
     </form>
