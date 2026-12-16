@@ -95,3 +95,45 @@ export function availableMinorFrom(account: Record<string, unknown>, currency: s
   const value = entry?.["value"];
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
+
+// ---- Quote fields from the real PayoutIntent shape (Sam's sandbox proof, 2026-12-16). Pure and defensive. ----
+
+/** Stripe error code for canceling an intent that is already canceled. Treated as success by the cancel sweep. */
+export const NOT_CANCELABLE_CODE = "payout_intent_not_cancelable";
+
+/** Sums estimated_fees[].amount.value (minor units). Null when the shape is not an array of valid entries. */
+export function sumEstimatedFeesMinor(fees: unknown): number | null {
+  if (!Array.isArray(fees)) return null;
+  let total = 0;
+  for (const f of fees) {
+    const value = (f as { amount?: { value?: unknown } } | null)?.amount?.value;
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return null;
+    total += value;
+  }
+  return total;
+}
+
+/** Reads fx_quote.rates.<from>.exchange_rate, a string in Stripe's response, and returns it as a number. */
+export function parseFxRate(rates: unknown, fromCurrency: string): number | null {
+  const entry = (rates as Record<string, { exchange_rate?: unknown }> | null | undefined)?.[fromCurrency.toLowerCase()];
+  const raw = entry?.exchange_rate;
+  if (typeof raw !== "string") return null;
+  const n = Number(raw);
+  return raw.trim() !== "" && Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/** Total the funding must cover: the quoted debit plus every estimated fee. The quoted debit excludes fees. */
+export function fundingRequiredMinor(debitedMinor: number, feesMinor: number): number {
+  return debitedMinor + feesMinor;
+}
+
+/**
+ * Decides the sweep outcome after payout_intent_not_cancelable. That code covers both an intent already canceled
+ * and an intent already posted, so the intent is retrieved first. Only "canceled" clears the link. Anything else
+ * is a conflict: the link stays and the batch is left for manual handling.
+ */
+export function cancelSweepDecision(intentStatus: string | null): { clear: true; result: "intent_already_canceled" } | { clear: false; result: "cancel_conflict" } {
+  return intentStatus === "canceled"
+    ? { clear: true, result: "intent_already_canceled" }
+    : { clear: false, result: "cancel_conflict" };
+}

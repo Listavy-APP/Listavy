@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   decideBatch, routeClawback, payoutBatchIdempotencyKey, checkFunding,
   BATCH_THRESHOLD_DOP, IMMEDIATE_SINGLE_DOP,
+  sumEstimatedFeesMinor, parseFxRate, fundingRequiredMinor, NOT_CANCELABLE_CODE, cancelSweepDecision,
 } from "../../../supabase/functions/_shared/payments/payout-batching.ts";
 
 const check = (name: string, fn: () => void) => {
@@ -129,4 +130,43 @@ check("an unrecognized balance shape is null (fail safe)", () => {
   assert.equal(availableMinorFrom({ balance: { cash: { usd: 12345 } } }, "usd"), null);
   assert.equal(availableMinorFrom({ balance: { available: { usd: { value: "12345" } } } }, "usd"), null);
   assert.equal(availableMinorFrom({}, "usd"), null);
+});
+
+// ---- Quote fields and funding total (sandbox proof 2026-12-16: fees 250 + 97, debit 9731, total 10078) ----
+check("estimated fees sum to the minor-unit total of the entries", () => {
+  assert.equal(sumEstimatedFeesMinor([
+    { type: "network_fee", amount: { value: 250, currency: "usd" } },
+    { type: "foreign_exchange_fee", amount: { value: 97, currency: "usd" } },
+  ]), 347);
+  assert.equal(sumEstimatedFeesMinor([]), 0);
+});
+check("estimated fees fail safe on a malformed shape", () => {
+  assert.equal(sumEstimatedFeesMinor(undefined), null);
+  assert.equal(sumEstimatedFeesMinor({ amount: { value: 1 } }), null);
+  assert.equal(sumEstimatedFeesMinor([{ type: "x", amount: { value: "250" } }]), null);
+  assert.equal(sumEstimatedFeesMinor([{ type: "x", amount: { value: -5 } }]), null);
+});
+check("fx rate parses the string value under the from-currency key", () => {
+  assert.equal(parseFxRate({ usd: { exchange_rate: "61.657" } }, "usd"), 61.657);
+  assert.equal(parseFxRate({ usd: { exchange_rate: 61.657 } }, "usd"), null, "a number is not the Stripe shape");
+  assert.equal(parseFxRate({ eur: { exchange_rate: "1.1" } }, "usd"), null, "wrong currency key");
+  assert.equal(parseFxRate({ usd: { exchange_rate: "" } }, "usd"), null);
+  assert.equal(parseFxRate(undefined, "usd"), null);
+});
+check("funding total is the debit plus every fee", () => {
+  const required = fundingRequiredMinor(9731, 347);
+  assert.equal(required, 10078);
+  assert.deepEqual(checkFunding(10077, required), { ok: false, shortfallDop: 1 }, "debit alone is not enough");
+  assert.deepEqual(checkFunding(10078, required), { ok: true });
+});
+check("not-cancelable code is the one the sweep treats as already canceled", () => {
+  assert.equal(NOT_CANCELABLE_CODE, "payout_intent_not_cancelable");
+});
+check("cancel sweep: an already-canceled intent clears the link", () => {
+  assert.deepEqual(cancelSweepDecision("canceled"), { clear: true, result: "intent_already_canceled" });
+});
+check("cancel sweep: a posted intent is a conflict and keeps the link", () => {
+  assert.deepEqual(cancelSweepDecision("posted"), { clear: false, result: "cancel_conflict" });
+  assert.deepEqual(cancelSweepDecision("pending"), { clear: false, result: "cancel_conflict" });
+  assert.deepEqual(cancelSweepDecision(null), { clear: false, result: "cancel_conflict" });
 });
