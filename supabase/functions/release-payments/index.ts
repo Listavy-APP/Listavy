@@ -33,10 +33,6 @@ Deno.serve(async (req: Request) => {
 
   const results: Array<{ payment_id: string; result: string; transfer_id?: string; detail?: string }> = [];
   for (const p of due ?? []) {
-    if (!p.pro_account_id) {
-      results.push({ payment_id: p.payment_id, result: "skipped_no_account" });
-      continue;
-    }
     try {
       // Recovery netting already ran in claim_due_payments. A zero net means the whole payout went to
       // recovery. No transfer is made, and the payment is marked released with no transfer id.
@@ -69,6 +65,13 @@ Deno.serve(async (req: Request) => {
         });
         if (markQErr) throw new Error(markQErr.message);
         results.push({ payment_id: p.payment_id, result: `queued:${String(markedQ)}` });
+        continue;
+      }
+
+      // Connect path only: a pro with neither a ready recipient nor a Connect account cannot be paid yet.
+      // Checked after Global Payouts routing so a ready-recipient pro is queued even without a Connect account.
+      if (!p.pro_account_id) {
+        results.push({ payment_id: p.payment_id, result: "skipped_no_account" });
         continue;
       }
 
