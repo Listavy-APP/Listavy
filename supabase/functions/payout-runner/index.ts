@@ -1,5 +1,8 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { checkFunding, decideBatch, payoutBatchIdempotencyKey, availableMinorFrom, batchStatusFromIntent } from "../_shared/payments/payout-batching.ts";
+import {
+  checkFunding, decideBatch, payoutBatchIdempotencyKey, availableMinorFrom, batchStatusFromIntent,
+  sumEstimatedFeesMinor, parseFxRate, fundingRequiredMinor, NOT_CANCELABLE_CODE,
+} from "../_shared/payments/payout-batching.ts";
 import {
   createPayoutIntent, confirmPayoutIntent, cancelPayoutIntent, retrievePayoutIntent, retrieveFinancialAccount, pick,
 } from "../_shared/payments/payouts.ts";
@@ -49,11 +52,18 @@ Deno.serve(async (req: Request) => {
     const batchId = b.id as string;
     const piId = b.payout_intent_id as string;
     try {
-      await cancelPayoutIntent(cfg, piId, `payout-batch-${batchId}:cancel`);
+      let result = "intent_canceled";
+      try {
+        await cancelPayoutIntent(cfg, piId, `payout-batch-${batchId}:cancel`);
+      } catch (cancelErr) {
+        // Already canceled at Stripe (sandbox proof): the goal is met, so clear the link and stop retrying.
+        if (!(cancelErr instanceof StripeV2Error && cancelErr.code === NOT_CANCELABLE_CODE)) throw cancelErr;
+        result = "intent_already_canceled";
+      }
       const { error: clearErr } = await admin.from("payout_batches").update({ payout_intent_id: null })
         .eq("id", batchId).eq("status", "canceled");
       if (clearErr) throw new Error(clearErr.message);
-      results.push({ pro_id: b.pro_id as string, result: "intent_canceled", batch_id: batchId });
+      results.push({ pro_id: b.pro_id as string, result, batch_id: batchId });
     } catch (e) {
       results.push({ pro_id: b.pro_id as string, result: "cancel_failed", batch_id: batchId, detail: errText(e) });
     }
@@ -140,13 +150,15 @@ async function quoteBatch(
 /** Store the quote fields from the object Stripe returned. Missing fields stay unset. `raw` keeps everything. */
 function quoteFields(pi: Record<string, unknown>, piId: string): Record<string, unknown> {
   const lock = pick(pi, "fx_quote.lock_expires_at");
-  const rate = pick(pi, "fx_quote.rate");
+  const rate = parseFxRate(pick(pi, "fx_quote.rates"), "usd");
   const credited = pick(pi, "to.credited.value");
+  const fees = sumEstimatedFeesMinor(pick(pi, "estimated_fees"));
   return {
     payout_intent_id: piId,
     raw: pi,
     ...(typeof lock === "string" ? { fx_lock_expires_at: lock } : {}),
-    ...(typeof rate === "number" ? { fx_rate: rate } : {}),
+    ...(rate !== null ? { fx_rate: rate } : {}),
+    ...(fees !== null ? { estimated_fee_minor: fees } : {}),
     ...(typeof credited === "number" ? { dop_amount: credited } : {}),
   };
 }
@@ -159,9 +171,13 @@ async function finishBatch(
   const debitedRaw = pick(pi, "from.debited.value");
   const debited = typeof debitedRaw === "number" ? debitedRaw : NaN;
 
+  // The quoted debit excludes fees. Funding must cover the debit plus every estimated fee, or a live batch
+  // can confirm and then fail at posting. Unknown fees fail safe to needs_funding.
+  const feesMinor = sumEstimatedFeesMinor(pick(pi, "estimated_fees"));
   const account = await retrieveFinancialAccount(cfg, fa);
   const available = availableMinorFrom(account, "usd");
-  if (available === null || !Number.isFinite(debited) || !checkFunding(available, debited).ok) {
+  const required = feesMinor === null || !Number.isFinite(debited) ? NaN : fundingRequiredMinor(debited, feesMinor);
+  if (available === null || !Number.isFinite(required) || !checkFunding(available, required).ok) {
     await setStatus(admin, batchId, "needs_funding", { failure_reason: "underfunded_or_unknown_balance", raw: pi, payout_intent_id: piId });
     return { pro_id: proId, result: "needs_funding", batch_id: batchId };
   }
