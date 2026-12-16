@@ -20,6 +20,12 @@ check("no live key and no test key: refused", () => {
 check("live key set: resolves to live mode, even when a test key is also present", () => {
   assert.deepEqual(resolvePayoutKey({ live: "sk_live_abc", test: "sk_test_abc" }), { ok: true, key: "sk_live_abc", mode: "live" });
 });
+check("live key set to a restricted live key (rk_live_): accepted in live mode", () => {
+  assert.deepEqual(resolvePayoutKey({ live: "rk_live_abc", test: "sk_test_abc" }), { ok: true, key: "rk_live_abc", mode: "live" });
+});
+check("live key set to a test restricted key (rk_test_): refused, never falls back to the test key", () => {
+  assert.deepEqual(resolvePayoutKey({ live: "rk_test_abc", test: "sk_test_abc" }), { ok: false, reason: "live_key_not_live" });
+});
 check("live key set but not a live key: refused, never falls back to the test key", () => {
   assert.deepEqual(resolvePayoutKey({ live: "sk_test_abc", test: "sk_test_abc" }), { ok: false, reason: "live_key_not_live" });
 });
