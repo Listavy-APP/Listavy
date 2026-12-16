@@ -50,6 +50,28 @@ Deno.serve(async (req: Request) => {
         continue;
       }
 
+      // Global Payouts (0126): a pro with a ready recipient is queued, not paid by transfer. The queue is net of
+      // recovery (net_payout_dop). Enqueue is idempotent per payment, so a retry after a failed mark cannot double-queue.
+      const { data: jobRow, error: jobErr } = await admin.from("jobs").select("pro_id").eq("id", p.job_id).single();
+      if (jobErr) throw new Error(jobErr.message);
+      const { data: ready, error: readyErr } = await admin.rpc("pro_recipient_ready", { p_pro: jobRow.pro_id });
+      if (readyErr) throw new Error(readyErr.message);
+      if (ready === true) {
+        const { error: enqErr } = await admin.rpc("enqueue_payout_item", {
+          p_payment: p.payment_id,
+          p_pro: jobRow.pro_id,
+          p_net_dop: Number(p.net_payout_dop),
+        });
+        if (enqErr) throw new Error(enqErr.message);
+        const { data: markedQ, error: markQErr } = await admin.rpc("mark_payment_released", {
+          p_payment: p.payment_id,
+          p_transfer: null,
+        });
+        if (markQErr) throw new Error(markQErr.message);
+        results.push({ payment_id: p.payment_id, result: `queued:${String(markedQ)}` });
+        continue;
+      }
+
       // The payment records its provider. The flow calls only the interface.
       const { data: payRow, error: payErr } = await admin
         .from("payments").select("provider, referral_discount_dop, discount_dop, release_key_version").eq("id", p.payment_id).single();

@@ -5483,6 +5483,294 @@ await check("0123 diploma: an unknown stage is still rejected by the check", asy
   });
 });
 
+// ---- Global Payouts sending (0126): batch, pull, netting and status functions. Each check rolls back. ----
+
+async function queuePayment(amountDop, { queuedAgo = "1 day", pro = PRO } = {}) {
+  const job = randomUUID();
+  const pay = randomUUID();
+  await asOwner(HOMEOWNER, async () => {
+    await db.exec(`insert into public.jobs (id, homeowner_id, pro_id, trade, zone, description, status, job_type, payment_status, approved_at)
+                   values ('${job}', '${HOMEOWNER}', '${pro}', 'plumber', 'Naco', 'Cola de prueba.', 'completed', 'repair', 'paid', now())`);
+  });
+  await db.exec(`insert into public.payments (id, job_id, provider, currency, amount_minor, fx_rate_dop_per_usd,
+                   amount_dop, commission_dop, pro_payout_dop, purpose, status, release_after)
+                 values ('${pay}', '${job}', 'stripe', 'USD', 10000, 60, 6000, 720, 5280, 'job', 'released', now())`);
+  await db.exec(`insert into public.payout_queue_items (kind, payment_id, pro_id, amount_dop, queued_at)
+                 values ('payment', '${pay}', '${pro}', ${amountDop}, now() - interval '${queuedAgo}')`);
+  return pay;
+}
+
+async function realPayment() {
+  const job = randomUUID();
+  const pay = randomUUID();
+  await asOwner(HOMEOWNER, async () => {
+    await db.exec(`insert into public.jobs (id, homeowner_id, pro_id, trade, zone, description, status, job_type, payment_status, approved_at)
+                   values ('${job}', '${HOMEOWNER}', '${PRO}', 'plumber', 'Naco', 'Pago de prueba.', 'completed', 'repair', 'paid', now())`);
+  });
+  await db.exec(`insert into public.payments (id, job_id, provider, currency, amount_minor, fx_rate_dop_per_usd,
+                   amount_dop, commission_dop, pro_payout_dop, purpose, status, release_after)
+                 values ('${pay}', '${job}', 'stripe', 'USD', 10000, 60, 6000, 720, 5280, 'job', 'released', now())`);
+  return pay;
+}
+
+const itemOf = async (pay) => (await db.query(`select * from public.payout_queue_items where payment_id = '${pay}'`)).rows[0];
+const batchOf = async (id) => (await db.query(`select * from public.payout_batches where id = '${id}'`)).rows[0];
+
+await check("0126 open_payout_batch: batches all open items for the pro and returns the net total", async () => {
+  await withRollback(async () => {
+    await db.exec(`delete from public.payout_queue_items where pro_id = '${PRO}'`);
+    const a = await queuePayment(3000);
+    const b = await queuePayment(2500);
+    const r = await db.query(`select * from public.open_payout_batch('${PRO}')`);
+    assert.equal(r.rows[0].new_total_dop, 5500);
+    assert.equal((await itemOf(a)).batch_id, r.rows[0].new_batch_id);
+    assert.equal((await itemOf(b)).batch_id, r.rows[0].new_batch_id);
+    assert.equal((await batchOf(r.rows[0].new_batch_id)).status, "quoted");
+  });
+});
+
+await check("0126 open_payout_batch: a netting item lowers the batch total", async () => {
+  await withRollback(async () => {
+    await db.exec(`delete from public.payout_queue_items where pro_id = '${PRO}'`);
+    await queuePayment(3000);
+    await db.query(`select public.record_clawback_netting('${await realPayment()}', '${PRO}', 500)`);
+    const r = await db.query(`select * from public.open_payout_batch('${PRO}')`);
+    assert.equal(r.rows[0].new_total_dop, 2500);
+  });
+});
+
+await check("0126 open_payout_batch: a non-positive total opens no batch", async () => {
+  await withRollback(async () => {
+    await db.exec(`delete from public.payout_queue_items where pro_id = '${PRO}'`);
+    await queuePayment(0);
+    const r = await db.query(`select * from public.open_payout_batch('${PRO}')`);
+    assert.equal(r.rows.length, 0);
+    const n = await db.query(`select count(*)::int as n from public.payout_batches where pro_id = '${PRO}'`);
+    assert.equal(n.rows[0].n, 0);
+  });
+});
+
+await check("0126 open_payout_batch: a pulled item is never batched", async () => {
+  await withRollback(async () => {
+    await db.exec(`delete from public.payout_queue_items where pro_id = '${PRO}'`);
+    const a = await queuePayment(3000);
+    const b = await queuePayment(2000);
+    await db.query(`select public.pull_queued_payment('${a}', 'test')`);
+    const r = await db.query(`select * from public.open_payout_batch('${PRO}')`);
+    assert.equal(r.rows[0].new_total_dop, 2000);
+    assert.equal((await itemOf(a)).batch_id, null, "pulled item stays unbatched");
+    assert.notEqual((await itemOf(b)).batch_id, null);
+  });
+});
+
+await check("0126 pull_queued_payment: 'not_queued' for a payment that was never queued", async () => {
+  await withRollback(async () => {
+    const r = await db.query(`select public.pull_queued_payment(gen_random_uuid(), 'test') as r`);
+    assert.equal(r.rows[0].r, "not_queued");
+  });
+});
+
+await check("0126 pull_queued_payment: 'pulled' marks the item and keeps the row", async () => {
+  await withRollback(async () => {
+    await db.exec(`delete from public.payout_queue_items where pro_id = '${PRO}'`);
+    const a = await queuePayment(3000);
+    const r = await db.query(`select public.pull_queued_payment('${a}', 'refund') as r`);
+    assert.equal(r.rows[0].r, "pulled");
+    const row = await itemOf(a);
+    assert.notEqual(row.pulled_at, null);
+    assert.equal(row.pulled_reason, "refund");
+    assert.equal(row.amount_dop, 3000, "amount kept, nothing deleted");
+  });
+});
+
+await check("0126 pull_queued_payment: 'already_pulled' on a second call", async () => {
+  await withRollback(async () => {
+    await db.exec(`delete from public.payout_queue_items where pro_id = '${PRO}'`);
+    const a = await queuePayment(3000);
+    await db.query(`select public.pull_queued_payment('${a}', 'refund')`);
+    const r = await db.query(`select public.pull_queued_payment('${a}', 'refund') as r`);
+    assert.equal(r.rows[0].r, "already_pulled");
+  });
+});
+
+await check("0126 pull_queued_payment: 'negative_item_required' when the batch was sent", async () => {
+  await withRollback(async () => {
+    await db.exec(`delete from public.payout_queue_items where pro_id = '${PRO}'`);
+    const a = await queuePayment(3000);
+    const b = await db.query(`select * from public.open_payout_batch('${PRO}')`);
+    await db.query(`select public.set_payout_batch_status('${b.rows[0].new_batch_id}', 'pending', '{}'::jsonb)`);
+    const r = await db.query(`select public.pull_queued_payment('${a}', 'refund') as r`);
+    assert.equal(r.rows[0].r, "negative_item_required");
+    assert.equal((await itemOf(a)).pulled_at, null, "sent item is not pulled");
+  });
+});
+
+await check("0126 pull_queued_payment: pulling from a quoted batch cancels it and unlinks the other items", async () => {
+  await withRollback(async () => {
+    await db.exec(`delete from public.payout_queue_items where pro_id = '${PRO}'`);
+    const a = await queuePayment(3000);
+    const b = await queuePayment(2000);
+    const batch = (await db.query(`select * from public.open_payout_batch('${PRO}')`)).rows[0].new_batch_id;
+    const r = await db.query(`select public.pull_queued_payment('${a}', 'refund') as r`);
+    assert.equal(r.rows[0].r, "pulled");
+    assert.equal((await batchOf(batch)).status, "canceled");
+    const other = await itemOf(b);
+    assert.equal(other.batch_id, null, "unpulled item returns to the pool");
+    assert.equal(other.last_batch_id, batch, "trail kept");
+    assert.equal((await itemOf(a)).batch_id, batch, "pulled item stays on its canceled batch");
+  });
+});
+
+await check("0126 record_clawback_netting: stores a negative item and is idempotent per payment", async () => {
+  await withRollback(async () => {
+    const pay = await realPayment();
+    const first = await db.query(`select public.record_clawback_netting('${pay}', '${PRO}', 800) as r`);
+    assert.equal(first.rows[0].r, true);
+    const second = await db.query(`select public.record_clawback_netting('${pay}', '${PRO}', 800) as r`);
+    assert.equal(second.rows[0].r, false);
+    const rows = await db.query(`select amount_dop, kind from public.payout_queue_items where clawback_payment_id = '${pay}'`);
+    assert.equal(rows.rows.length, 1);
+    assert.equal(rows.rows[0].amount_dop, -800);
+    assert.equal(rows.rows[0].kind, "netting");
+  });
+});
+
+await check("0126 record_clawback_netting: a zero or negative amount is refused", async () => {
+  await withRollback(async () => {
+    const r = await db.query(`select public.record_clawback_netting(gen_random_uuid(), '${PRO}', 0) as r`);
+    assert.equal(r.rows[0].r, false);
+  });
+});
+
+for (const st of ["failed", "returned", "canceled"]) {
+  await check(`0126 set_payout_batch_status: ${st} unlinks unpulled items, keeps pulled items on the batch`, async () => {
+    await withRollback(async () => {
+      await db.exec(`delete from public.payout_queue_items where pro_id = '${PRO}'`);
+      const a = await queuePayment(3000);
+      const b = await queuePayment(2000);
+      const batch = (await db.query(`select * from public.open_payout_batch('${PRO}')`)).rows[0].new_batch_id;
+      await db.query(`update public.payout_queue_items set pulled_at = now(), pulled_reason = 'refund' where payment_id = '${a}'`);
+      await db.query(`select public.set_payout_batch_status('${batch}', '${st}', '{"failure_reason":"x"}'::jsonb)`);
+      const other = await itemOf(b);
+      assert.equal(other.batch_id, null);
+      assert.equal(other.last_batch_id, batch);
+      assert.equal((await itemOf(a)).batch_id, batch, "pulled item keeps its batch");
+      assert.equal((await batchOf(batch)).status, st);
+    });
+  });
+}
+
+await check("0126 set_payout_batch_status: needs_funding and pending keep items attached", async () => {
+  await withRollback(async () => {
+    await db.exec(`delete from public.payout_queue_items where pro_id = '${PRO}'`);
+    const a = await queuePayment(3000);
+    const batch = (await db.query(`select * from public.open_payout_batch('${PRO}')`)).rows[0].new_batch_id;
+    await db.query(`select public.set_payout_batch_status('${batch}', 'needs_funding', '{}'::jsonb)`);
+    assert.equal((await itemOf(a)).batch_id, batch);
+    await db.query(`select public.set_payout_batch_status('${batch}', 'pending', '{}'::jsonb)`);
+    assert.equal((await itemOf(a)).batch_id, batch);
+  });
+});
+
+// ---- 0127: post-release refund nets an unsent queued share instead of a recovery row. Each check rolls back. ----
+
+// A released payment with a queue item (amount 5280 = net share of 6000). Optionally batched into a quoted or
+// pending batch, then a latent-defect dispute opened by the pro and closed for decision.
+async function disputeWithQueue({ batch = "none" } = {}) {
+  const pay = await queuePayment(5280);
+  const job = (await db.query(`select job_id from public.payments where id = '${pay}'`)).rows[0].job_id;
+  let batchId = null;
+  if (batch !== "none") {
+    await db.exec(`delete from public.payout_queue_items where payment_id <> '${pay}' and pro_id = '${PRO}'`);
+    batchId = (await db.query(`select * from public.open_payout_batch('${PRO}')`)).rows[0].new_batch_id;
+    if (batch === "pending") await db.query(`select public.set_payout_batch_status('${batchId}', 'pending', '{}'::jsonb)`);
+  }
+  await db.exec(`insert into public.guarantee_reserve (entry_kind, amount_dop) values ('funding', 100000)`);
+  await asUser(PRO, `select public.open_dispute('${job}', true, 'La fuga regresó al día siguiente')`);
+  const disp = (await db.query(`select id from public.disputes where job_id = '${job}' and status = 'open'`)).rows[0].id;
+  await closeWindows();
+  return { pay, job, disp, batchId };
+}
+
+const recoveriesFor = async (disp) =>
+  (await db.query(`select amount_dop from public.pro_recoveries where dispute_id = '${disp}'`)).rows.map((r) => r.amount_dop);
+const nettingFor = async (pay) =>
+  (await db.query(`select amount_dop, kind from public.payout_queue_items where clawback_payment_id = '${pay}'`)).rows;
+
+await check("0127 netting: pulled item takes the recovery branch, no netting item", async () => {
+  await withRollback(async () => {
+    await db.exec(`delete from public.payout_queue_items where pro_id = '${PRO}'`);
+    const { pay, disp } = await disputeWithQueue();
+    const pulled = (await db.query(`select public.pull_queued_payment('${pay}', 'refund') as r`)).rows[0].r;
+    assert.equal(pulled, "pulled");
+    await db.query(`select public.resolve_dispute('${disp}', 'partial_refund', 2000, 'Motivo de la decisión de prueba')`);
+    assert.deepEqual(await recoveriesFor(disp), [2000], "pulled item falls to the recovery insert");
+    assert.deepEqual(await nettingFor(pay), [], "no netting item for a pulled item");
+  });
+});
+
+await check("0127 netting: unsent unbatched item, partial refund nets exactly the refund and writes no recovery", async () => {
+  await withRollback(async () => {
+    await db.exec(`delete from public.payout_queue_items where pro_id = '${PRO}'`);
+    const { pay, disp } = await disputeWithQueue();
+    await db.query(`select public.resolve_dispute('${disp}', 'partial_refund', 2000, 'Motivo de la decisión de prueba')`);
+    const net = await nettingFor(pay);
+    assert.equal(net.length, 1);
+    assert.equal(net[0].kind, "netting");
+    assert.equal(net[0].amount_dop, -2000, "netting equals the refund exactly");
+    assert.deepEqual(await recoveriesFor(disp), []);
+  });
+});
+
+await check("0127 netting: item in a quoted batch cancels the batch, unlinks the item, and writes the netting", async () => {
+  await withRollback(async () => {
+    await db.exec(`delete from public.payout_queue_items where pro_id = '${PRO}'`);
+    const { pay, disp, batchId } = await disputeWithQueue({ batch: "quoted" });
+    await db.query(`select public.resolve_dispute('${disp}', 'partial_refund', 2000, 'Motivo de la decisión de prueba')`);
+    assert.equal((await batchOf(batchId)).status, "canceled");
+    const item = (await db.query(`select batch_id, last_batch_id from public.payout_queue_items where payment_id = '${pay}'`)).rows[0];
+    assert.equal(item.batch_id, null, "unpulled item unlinked to re-batch");
+    assert.equal(item.last_batch_id, batchId);
+    assert.equal((await nettingFor(pay))[0].amount_dop, -2000);
+    assert.deepEqual(await recoveriesFor(disp), []);
+  });
+});
+
+await check("0127 netting: a sent (pending) batch keeps the existing recovery row and writes no netting", async () => {
+  await withRollback(async () => {
+    await db.exec(`delete from public.payout_queue_items where pro_id = '${PRO}'`);
+    const { pay, disp, batchId } = await disputeWithQueue({ batch: "pending" });
+    await db.query(`select public.resolve_dispute('${disp}', 'partial_refund', 2000, 'Motivo de la decisión de prueba')`);
+    assert.equal((await batchOf(batchId)).status, "pending", "a sent batch is not touched");
+    assert.deepEqual(await recoveriesFor(disp), [2000]);
+    assert.deepEqual(await nettingFor(pay), []);
+  });
+});
+
+await check("0127 netting: a refund above the item amount caps the netting and sends the excess to recoveries", async () => {
+  await withRollback(async () => {
+    await db.exec(`delete from public.payout_queue_items where pro_id = '${PRO}'`);
+    const { pay, disp } = await disputeWithQueue();
+    await db.query(`select public.resolve_dispute('${disp}', 'full_refund', null, 'Motivo de la decisión de prueba')`);
+    assert.equal((await nettingFor(pay))[0].amount_dop, -5280, "netting capped at the item amount");
+    assert.deepEqual(await recoveriesFor(disp), [720], "excess above the item stays a recovery");
+  });
+});
+
+await check("0127 netting: no queue item keeps the existing recovery path unchanged", async () => {
+  await withRollback(async () => {
+    await db.exec(`delete from public.payout_queue_items where pro_id = '${PRO}'`);
+    await db.exec(`insert into public.guarantee_reserve (entry_kind, amount_dop) values ('funding', 100000)`);
+    const { job, payment } = await seedJobPayment({ status: "released", approvedHoursAgo: 30 });
+    await asUser(PRO, `select public.open_dispute('${job}', true, 'La fuga regresó al día siguiente')`);
+    const disp = (await db.query(`select id from public.disputes where job_id = '${job}' and status = 'open'`)).rows[0].id;
+    await closeWindows();
+    await db.query(`select public.resolve_dispute('${disp}', 'partial_refund', 2000, 'Motivo de la decisión de prueba')`);
+    assert.deepEqual(await recoveriesFor(disp), [2000]);
+    assert.deepEqual(await nettingFor(payment), []);
+  });
+});
+
 await db.close();
 
 // A known-red entry must match a check that runs. Otherwise the list has gone stale.
