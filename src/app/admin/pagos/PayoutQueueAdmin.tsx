@@ -1,6 +1,10 @@
 import { esPayouts } from "@/lib/i18n/payout-sending";
 import type { AdminPayoutQueue } from "@/lib/data/payout-queue";
 
+function who(queue: AdminPayoutQueue, id: string): string {
+  return queue.proNames[id] ?? `Pro ${id.slice(0, 8)}…`;
+}
+
 function short(id: string | null): string {
   return id ? `${id.slice(0, 8)}…` : "—";
 }
@@ -20,7 +24,7 @@ export function PayoutQueueAdmin({ queue }: { queue: AdminPayoutQueue }) {
         <ul className="list">
           {queue.openByPro.map((p) => (
             <li key={p.proId} className="job-card">
-              <strong>Pro {short(p.proId)}</strong>
+              <strong>{who(queue, p.proId)}</strong>
               <div className="muted">{p.count} ítem(s) · RD${p.totalDop.toLocaleString("es-DO")}</div>
             </li>
           ))}
@@ -36,7 +40,7 @@ export function PayoutQueueAdmin({ queue }: { queue: AdminPayoutQueue }) {
                 <strong>{esPayouts.adminBatchStatus[b.status] ?? b.status}</strong>
                 <span className="status-pill">{dateOnly(b.createdAt)}</span>
               </div>
-              <div className="muted">Lote {short(b.id)} · Pro {short(b.proId)} · RD${b.totalDop.toLocaleString("es-DO")}</div>
+              <div className="muted">Lote {short(b.id)} · {who(queue, b.proId)} · RD${b.totalDop.toLocaleString("es-DO")}</div>
               {b.status === "needs_funding" ? <div className="error">{esPayouts.adminNeedsFunding}</div> : null}
               {b.failureReason ? <div className="muted">Motivo: {b.failureReason}</div> : null}
             </li>
@@ -50,7 +54,7 @@ export function PayoutQueueAdmin({ queue }: { queue: AdminPayoutQueue }) {
           {queue.pulled.map((p, i) => (
             <li key={`${p.paymentId ?? "x"}-${i}`} className="job-card">
               <strong>RD${p.amountDop.toLocaleString("es-DO")}</strong>
-              <div className="muted">Pago {short(p.paymentId)} · Pro {short(p.proId)} · {dateOnly(p.pulledAt)}</div>
+              <div className="muted">Pago {short(p.paymentId)} · {who(queue, p.proId)} · {dateOnly(p.pulledAt)}</div>
               <div className="muted">Motivo: {p.reason ?? "—"} · Lote {short(p.batchId)}</div>
             </li>
           ))}

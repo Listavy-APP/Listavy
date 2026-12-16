@@ -36,6 +36,8 @@ export async function getProPayoutView(supabase: SupabaseClient): Promise<ProPay
 }
 
 export type AdminPayoutQueue = {
+  /** Pro id to full name. Admins can read every profile (0001 profiles_select). */
+  proNames: Record<string, string>;
   openByPro: { proId: string; count: number; totalDop: number }[];
   batches: { id: string; proId: string; status: string; totalDop: number; failureReason: string | null; createdAt: string }[];
   pulled: { paymentId: string | null; proId: string; amountDop: number; reason: string | null; pulledAt: string; batchId: string | null }[];
@@ -58,11 +60,21 @@ export async function getAdminPayoutQueue(supabase: SupabaseClient): Promise<Adm
     byPro.set(r.pro_id, cur);
   }
 
+  const batchRows = (batches.data ?? []) as { id: string; pro_id: string; status: string; total_dop: number; failure_reason: string | null; created_at: string }[];
+  const pulledRows = (pulled.data ?? []) as { payment_id: string | null; pro_id: string; amount_dop: number; pulled_reason: string | null; pulled_at: string; batch_id: string | null }[];
+  const proIds = [...new Set([...byPro.keys(), ...batchRows.map((b) => b.pro_id), ...pulledRows.map((p) => p.pro_id)])];
+  const names = proIds.length === 0 ? { data: [] } : await supabase.from("profiles").select("id, full_name").in("id", proIds);
+  const proNames: Record<string, string> = {};
+  for (const r of (names.data ?? []) as { id: string; full_name: string | null }[]) {
+    if (r.full_name) proNames[r.id] = r.full_name;
+  }
+
   return {
+    proNames,
     openByPro: [...byPro.entries()].map(([proId, v]) => ({ proId, ...v })),
-    batches: ((batches.data ?? []) as { id: string; pro_id: string; status: string; total_dop: number; failure_reason: string | null; created_at: string }[])
+    batches: batchRows
       .map((r) => ({ id: r.id, proId: r.pro_id, status: r.status, totalDop: Number(r.total_dop), failureReason: r.failure_reason, createdAt: r.created_at })),
-    pulled: ((pulled.data ?? []) as { payment_id: string | null; pro_id: string; amount_dop: number; pulled_reason: string | null; pulled_at: string; batch_id: string | null }[])
+    pulled: pulledRows
       .map((r) => ({ paymentId: r.payment_id, proId: r.pro_id, amountDop: Number(r.amount_dop), reason: r.pulled_reason, pulledAt: r.pulled_at, batchId: r.batch_id })),
   };
 }
