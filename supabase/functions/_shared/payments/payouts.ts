@@ -39,6 +39,11 @@ export function confirmPayoutIntent(cfg: StripeRecipientConfig, id: string, idem
   return v2(cfg, "POST", `/v2/money_management/payout_intents/${encodeURIComponent(id)}/confirm`, { body: {}, idempotencyKey });
 }
 
+/** Cancels an unconfirmed PayoutIntent so it can never be confirmed afterward. Sandbox probe: endpoint exists. */
+export function cancelPayoutIntent(cfg: StripeRecipientConfig, id: string, idempotencyKey: string) {
+  return v2(cfg, "POST", `/v2/money_management/payout_intents/${encodeURIComponent(id)}/cancel`, { body: {}, idempotencyKey });
+}
+
 export function retrievePayoutIntent(cfg: StripeRecipientConfig, id: string) {
   return v2(cfg, "GET", `/v2/money_management/payout_intents/${encodeURIComponent(id)}`);
 }

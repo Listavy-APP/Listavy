@@ -5697,6 +5697,18 @@ const recoveriesFor = async (disp) =>
 const nettingFor = async (pay) =>
   (await db.query(`select amount_dop, kind from public.payout_queue_items where clawback_payment_id = '${pay}'`)).rows;
 
+await check("0127 netting: pulled item takes the recovery branch, no netting item", async () => {
+  await withRollback(async () => {
+    await db.exec(`delete from public.payout_queue_items where pro_id = '${PRO}'`);
+    const { pay, disp } = await disputeWithQueue();
+    const pulled = (await db.query(`select public.pull_queued_payment('${pay}', 'refund') as r`)).rows[0].r;
+    assert.equal(pulled, "pulled");
+    await db.query(`select public.resolve_dispute('${disp}', 'partial_refund', 2000, 'Motivo de la decisión de prueba')`);
+    assert.deepEqual(await recoveriesFor(disp), [2000], "pulled item falls to the recovery insert");
+    assert.deepEqual(await nettingFor(pay), [], "no netting item for a pulled item");
+  });
+});
+
 await check("0127 netting: unsent unbatched item, partial refund nets exactly the refund and writes no recovery", async () => {
   await withRollback(async () => {
     await db.exec(`delete from public.payout_queue_items where pro_id = '${PRO}'`);

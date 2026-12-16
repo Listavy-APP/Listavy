@@ -1,7 +1,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { checkFunding, decideBatch, payoutBatchIdempotencyKey, availableMinorFrom, batchStatusFromIntent } from "../_shared/payments/payout-batching.ts";
 import {
-  createPayoutIntent, confirmPayoutIntent, retrievePayoutIntent, retrieveFinancialAccount, pick,
+  createPayoutIntent, confirmPayoutIntent, cancelPayoutIntent, retrievePayoutIntent, retrieveFinancialAccount, pick,
 } from "../_shared/payments/payouts.ts";
 import { StripeV2Error } from "../_shared/payments/recipient.ts";
 
@@ -39,6 +39,25 @@ Deno.serve(async (req: Request) => {
 
   const cfg: Cfg = { secretKey: stripeKey };
   const results: Summary[] = [];
+
+  // 0. Sweep: batches canceled from SQL (dispute clawback) may still hold an unconfirmed Stripe PayoutIntent.
+  // SQL cannot call Stripe, so the runner cancels it here. The payout_intent_id is cleared only after Stripe
+  // accepts the cancel. A failed cancel stays in place and is retried on the next run (one attempt per run).
+  const { data: dangling } = await admin.from("payout_batches").select("id, pro_id, payout_intent_id")
+    .eq("status", "canceled").not("payout_intent_id", "is", null).is("outbound_payment_id", null).limit(20);
+  for (const b of dangling ?? []) {
+    const batchId = b.id as string;
+    const piId = b.payout_intent_id as string;
+    try {
+      await cancelPayoutIntent(cfg, piId, `payout-batch-${batchId}:cancel`);
+      const { error: clearErr } = await admin.from("payout_batches").update({ payout_intent_id: null })
+        .eq("id", batchId).eq("status", "canceled");
+      if (clearErr) throw new Error(clearErr.message);
+      results.push({ pro_id: b.pro_id as string, result: "intent_canceled", batch_id: batchId });
+    } catch (e) {
+      results.push({ pro_id: b.pro_id as string, result: "cancel_failed", batch_id: batchId, detail: errText(e) });
+    }
+  }
 
   // 1. Batches waiting for funding: re-check and confirm. One attempt per run, never a loop.
   const { data: waiting } = await admin.from("payout_batches").select("id, pro_id, payout_intent_id")

@@ -146,7 +146,8 @@ begin
     -- Global Payouts (0127): an unsent queued share is netted, not recovered. The netting never exceeds the
     -- queue item or the refund, so a partial refund nets exactly the refund. Anything above the item stays a recovery.
     select qi.amount_dop, qi.batch_id into v_queue_amount, v_queue_batch
-      from public.payout_queue_items qi where qi.payment_id = p.id for update;
+      from public.payout_queue_items qi where qi.payment_id = p.id and qi.pulled_at is null for update;
+    -- A pulled item is treated as no queue item: it falls to the existing recovery insert below.
     v_has_queue := found;
     if v_has_queue and v_queue_batch is not null then
       select pb.status into v_batch_status from public.payout_batches pb where pb.id = v_queue_batch;
