@@ -1,7 +1,8 @@
 // Global Payouts key and mode rule. Pure: no Deno or npm imports, so the domain tests can run under Node.
 // One rule for every payout function. The mode is chosen by which secret exists, never by a database flag.
 //
-//   live key set  → key = live key. It MUST start sk_live_, else the function refuses (503).
+//   live key set  → key = live key. It MUST start sk_live_ (full-access) or rk_live_ (restricted; required for
+//                   v2 Money Management, since Stripe rejects full-access keys there). Anything else refuses (503).
 //   live key unset → key = the caller's test key, as today. It MUST start sk_test_, else the function refuses (503).
 //
 // The caller passes its own test key: sandbox-first for payout-recipient and payout-runner, platform key for the webhook.
@@ -15,7 +16,8 @@ export type PayoutKeyResolution =
 export function resolvePayoutKey(env: { live?: string | null; test?: string | null }): PayoutKeyResolution {
   const live = env.live ?? "";
   if (live !== "") {
-    return live.startsWith("sk_live_") ? { ok: true, key: live, mode: "live" } : { ok: false, reason: "live_key_not_live" };
+    const isLive = live.startsWith("sk_live_") || live.startsWith("rk_live_");
+    return isLive ? { ok: true, key: live, mode: "live" } : { ok: false, reason: "live_key_not_live" };
   }
   const test = env.test ?? "";
   if (test === "") return { ok: false, reason: "test_key_missing" };
