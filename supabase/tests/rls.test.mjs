@@ -5771,6 +5771,165 @@ await check("0127 netting: no queue item keeps the existing recovery path unchan
   });
 });
 
+// ---- RLS review (cross-user denial, 2026-12-23) -----------------------------
+// The rig runs as the authenticated role but does not carry Supabase's default table grants
+// (grant all on public tables to anon and authenticated). Without them a denial could come from a
+// missing grant instead of a policy. Each block grants the API roles every privilege inside its
+// rollback, so RLS is the only gate. Every denial has a positive control, so an empty result is
+// never accepted without the same query returning the row to its owner.
+const STRANGER = "00000000-0000-0000-0000-0000000000a1";
+async function apiGrants(tables) {
+  for (const t of tables) await db.exec(`grant all on public.${t} to anon, authenticated;`);
+  await db.exec(`insert into auth.users (id, phone) values ('${STRANGER}', '+18095550123') on conflict do nothing;`);
+}
+const countAs = async (who, sql) => {
+  const rows = who === "anon" ? (await asAnon(sql)).rows : (await asUser(who, sql)).rows;
+  return rows.length;
+};
+
+await check("RLS review: payments are visible to the job parties and admins only", async () => {
+  await withRollback(async () => {
+    await apiGrants(["payments"]);
+    const { payment } = await seedJobPayment({ approvedHoursAgo: 1 });
+    const q = `select id from public.payments where id = '${payment}'`;
+    assert.equal(await countAs("anon", q), 0, "anon");
+    assert.equal(await countAs(STRANGER, q), 0, "another authenticated user");
+    assert.equal(await countAs(OUTSIDER_PRO, q), 0, "non-owning pro");
+    assert.equal(await countAs(HOMEOWNER, q), 1, "control: homeowner party");
+    assert.equal(await countAs(PRO, q), 1, "control: pro party");
+    assert.equal(await countAs(ADMIN, q), 1, "control: admin");
+  });
+});
+
+await check("RLS review: disputes are visible to the job parties and admins only", async () => {
+  await withRollback(async () => {
+    await apiGrants(["disputes"]);
+    const { job } = await seedJobPayment({ approvedHoursAgo: 1 });
+    await asUser(HOMEOWNER, `select public.open_dispute('${job}', false, 'La fuga regresó al día siguiente')`);
+    const disp = (await db.query(`select id from public.disputes where job_id = '${job}' and status = 'open'`)).rows[0].id;
+    const q = `select id from public.disputes where id = '${disp}'`;
+    assert.equal(await countAs("anon", q), 0, "anon");
+    assert.equal(await countAs(STRANGER, q), 0, "another authenticated user");
+    assert.equal(await countAs(OUTSIDER_PRO, q), 0, "non-owning pro");
+    assert.equal(await countAs(HOMEOWNER, q), 1, "control: homeowner party");
+    assert.equal(await countAs(PRO, q), 1, "control: pro party");
+    assert.equal(await countAs(ADMIN, q), 1, "control: admin");
+  });
+});
+
+await check("RLS review: refunds are visible to admins only (no party or outsider sees them)", async () => {
+  await withRollback(async () => {
+    await apiGrants(["refunds"]);
+    const { job, payment } = await seedJobPayment({ approvedHoursAgo: 1 });
+    await db.exec(`insert into public.refunds (payment_id, job_id, amount_dop, amount_minor, reason)
+                   values ('${payment}', '${job}', 1000, 1667, 'pro_cancel')`);
+    const q = `select id from public.refunds where job_id = '${job}'`;
+    assert.equal(await countAs("anon", q), 0, "anon");
+    assert.equal(await countAs(STRANGER, q), 0, "another authenticated user");
+    assert.equal(await countAs(OUTSIDER_PRO, q), 0, "non-owning pro");
+    assert.equal(await countAs(ADMIN, q), 1, "control: admin");
+  });
+});
+
+await check("RLS review: pro_verifications are visible to the owning pro and admins only", async () => {
+  await withRollback(async () => {
+    await apiGrants(["pro_verifications"]);
+    await db.exec(`insert into public.pro_verifications (pro_id, stage, status, consent_version)
+                   values ('${PRO}', 'identity', 'pending', 'test-v1')`);
+    const q = `select id from public.pro_verifications where pro_id = '${PRO}'`;
+    assert.equal(await countAs("anon", q), 0, "anon");
+    assert.equal(await countAs(STRANGER, q), 0, "another authenticated user");
+    assert.equal(await countAs(OUTSIDER_PRO, q), 0, "non-owning pro");
+    assert.equal(await countAs(HOMEOWNER, q), 0, "homeowner");
+    assert.equal(await countAs(PRO, q), 1, "control: owning pro");
+    assert.equal(await countAs(ADMIN, q), 1, "control: admin");
+  });
+});
+
+await check("RLS review: payout_queue_items are visible to the owning pro and admins only", async () => {
+  await withRollback(async () => {
+    await apiGrants(["payout_queue_items"]);
+    const pay = await queuePayment(5280);
+    const q = `select id from public.payout_queue_items where payment_id = '${pay}'`;
+    assert.equal(await countAs("anon", q), 0, "anon");
+    assert.equal(await countAs(STRANGER, q), 0, "another authenticated user");
+    assert.equal(await countAs(OUTSIDER_PRO, q), 0, "non-owning pro");
+    assert.equal(await countAs(HOMEOWNER, q), 0, "homeowner");
+    assert.equal(await countAs(PRO, q), 1, "control: owning pro");
+    assert.equal(await countAs(ADMIN, q), 1, "control: admin");
+  });
+});
+
+await check("RLS review: payout_batches are visible to the owning pro and admins only", async () => {
+  await withRollback(async () => {
+    await apiGrants(["payout_batches"]);
+    await db.exec(`delete from public.payout_queue_items where pro_id = '${PRO}'`);
+    await queuePayment(5280);
+    const batchId = (await db.query(`select * from public.open_payout_batch('${PRO}')`)).rows[0].new_batch_id;
+    const q = `select id from public.payout_batches where id = '${batchId}'`;
+    assert.equal(await countAs("anon", q), 0, "anon");
+    assert.equal(await countAs(STRANGER, q), 0, "another authenticated user");
+    assert.equal(await countAs(OUTSIDER_PRO, q), 0, "non-owning pro");
+    assert.equal(await countAs(HOMEOWNER, q), 0, "homeowner");
+    assert.equal(await countAs(PRO, q), 1, "control: owning pro");
+    assert.equal(await countAs(ADMIN, q), 1, "control: admin");
+  });
+});
+
+await check("RLS review: the ten deny-all tables return no rows to anon or authenticated, even with API grants", async () => {
+  await withRollback(async () => {
+    const tables = ["client_stripe_customers", "email_verifications", "job_secrets", "platform_settings",
+      "pro_launch_waivers", "pro_strikes", "promo_codes", "promo_redemptions", "referral_settings", "stripe_events"];
+    await apiGrants(tables);
+    for (const t of tables) {
+      assert.equal(await countAs("anon", `select 1 from public.${t}`), 0, `anon ${t}`);
+      assert.equal(await countAs(HOMEOWNER, `select 1 from public.${t}`), 0, `authenticated ${t}`);
+    }
+  });
+});
+
+await check("RLS review: anon reads only public pros columns, never stripe_account_id or closed_at (0086 column grants)", async () => {
+  await withRollback(async () => {
+    // The rig re-grants table-wide SELECT to anon after the migrations (Supabase-style), which hides
+    // 0086's table-level revoke. Run 0086's own step 4 (revoke, then column grants) inside the rollback,
+    // so the check tests the exact grant 0086 leaves, not a copy of it.
+    const m086 = fs.readFileSync(path.join(migrationsDir, "0086_pros_column_exposure.sql"), "utf8");
+    const step4 = m086.match(/revoke select on public\.pros from anon, authenticated;\s*grant select \([\s\S]*?\) on public\.pros to anon, authenticated;/);
+    assert.ok(step4, "0086 step 4 found in the migration file");
+    await db.exec(step4[0]);
+    const priv = (await db.query(`select has_column_privilege('anon', 'public.pros', 'stripe_account_id', 'select') as a,
+                                         has_column_privilege('anon', 'public.pros', 'bio', 'select') as b`)).rows[0];
+    assert.equal(priv.a, false, "anon has no SELECT on pros.stripe_account_id");
+    assert.equal(priv.b, true, "anon has SELECT on pros.bio (public column)");
+    const denied = async (col) => {
+      // A refused statement aborts the transaction, so each denial runs inside its own savepoint.
+      await db.exec("savepoint pros_col;");
+      await db.exec("set role anon;");
+      try {
+        await assert.rejects(db.query(`select ${col} from public.pros where id = '${PRO}'`), /permission denied/, col);
+      } finally {
+        // Roll back to the savepoint first: a refused statement aborts the transaction, and the
+        // rollback must run on its own, before any other statement is sent.
+        await db.exec("rollback to savepoint pros_col;").catch(() => {});
+        await db.exec("reset role;").catch(() => {});
+      }
+    };
+    await denied("stripe_account_id");
+    await denied("closed_at");
+    await denied("suspended_at");
+    await denied("plan_stripe_subscription_id");
+    await denied("rejection_reason");
+    // Public columns of an approved pro stay readable: the intended public surface.
+    await db.exec("set role anon;");
+    try {
+      const row = (await db.query(`select trade, zone, verification_status from public.pros where id = '${PRO}'`)).rows;
+      assert.equal(row.length, 1);
+    } finally {
+      await db.exec("reset role;").catch(() => {});
+    }
+  });
+});
+
 await db.close();
 
 // A known-red entry must match a check that runs. Otherwise the list has gone stale.
