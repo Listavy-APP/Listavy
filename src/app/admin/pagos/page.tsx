@@ -6,7 +6,8 @@ import { es } from "@/lib/i18n/es";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { RecordList } from "../RecordList";
 import { PayoutQueueAdmin } from "./PayoutQueueAdmin";
-import { getAdminPayoutQueue } from "@/lib/data/payout-queue";
+import { getAdminAttention, getAdminPayoutQueue } from "@/lib/data/payout-queue";
+import { PayoutAttentionAdmin } from "./PayoutAttentionAdmin";
 import { ResolveReportButton } from "../ResolveReportButton";
 import { BackBar } from "@/components/BackBar";
 
@@ -60,6 +61,7 @@ export default async function AdminPayoutsPage() {
     <section className="stack">
       <BackBar href="/" />
       <h1>{es.admin.title}</h1>
+      <PayoutAttentionAdmin items={await getAdminAttention(supabase)} />
       <PayoutQueueAdmin queue={await getAdminPayoutQueue(supabase)} />
       <p className="muted">{es.admin.subtitle}</p>
 

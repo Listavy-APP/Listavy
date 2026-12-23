@@ -78,3 +78,29 @@ export async function getAdminPayoutQueue(supabase: SupabaseClient): Promise<Adm
       .map((r) => ({ paymentId: r.payment_id, proId: r.pro_id, amountDop: Number(r.amount_dop), reason: r.pulled_reason, pulledAt: r.pulled_at, batchId: r.batch_id })),
   };
 }
+
+export type AdminPayoutAttention = {
+  kind: "unresolved_problem" | "stale_pending";
+  batchId: string;
+  proId: string;
+  proName: string | null;
+  totalDop: number;
+  status: string;
+  since: string;
+};
+
+/** Batches that need an admin (policy 3 and 4). Admin only: the RPC checks is_admin(). */
+export async function getAdminAttention(supabase: SupabaseClient): Promise<AdminPayoutAttention[]> {
+  const { data, error } = await supabase.rpc("admin_payout_attention");
+  if (error || !data) return [];
+  return (data as { kind: AdminPayoutAttention["kind"]; batch_id: string; pro_id: string; pro_name: string | null;
+    total_dop: number; status: string; since: string }[]).map((r) => ({
+    kind: r.kind,
+    batchId: r.batch_id,
+    proId: r.pro_id,
+    proName: r.pro_name,
+    totalDop: Number(r.total_dop),
+    status: r.status,
+    since: r.since,
+  }));
+}
