@@ -16,7 +16,7 @@ export function LoginMethods({ next }: { next: string }) {
         <button
           className="tab"
           type="button"
-          aria-current={method === "phone" ? "page" : undefined}
+          aria-pressed={method === "phone"}
           onClick={() => setMethod("phone")}
         >
           {es.login.tabPhone}
@@ -24,7 +24,7 @@ export function LoginMethods({ next }: { next: string }) {
         <button
           className="tab"
           type="button"
-          aria-current={method === "email" ? "page" : undefined}
+          aria-pressed={method === "email"}
           onClick={() => setMethod("email")}
         >
           {es.login.tabEmail}

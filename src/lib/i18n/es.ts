@@ -66,6 +66,7 @@ export const es = {
   common: {
     loading: "Cargando…",
     back: "Volver",
+    skipToContent: "Saltar al contenido",
     errorGeneric: "Algo salió mal. Intenta de nuevo.",
     retry: "Intentar otra vez",
     required: "Campo obligatorio",

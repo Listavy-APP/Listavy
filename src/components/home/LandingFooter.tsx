@@ -27,10 +27,10 @@ export function LandingFooter() {
               <p className="landing-footer-applabel">{es.discover.footerAppLabel}</p>
               <div className="landing-footer-badges">
                 <a href="#" aria-label="Download on the App Store">
-                  <img src="/badges/app-store.svg" alt="Download on the App Store" height={40} />
+                  <img src="/badges/app-store.svg" alt="Descargar en App Store" height={40} />
                 </a>
                 <a href="#" aria-label="Get it on Google Play">
-                  <img src="/badges/google-play.png" alt="Get it on Google Play" height={40} />
+                  <img src="/badges/google-play.png" alt="Disponible en Google Play" height={40} />
                 </a>
               </div>
             </div>
