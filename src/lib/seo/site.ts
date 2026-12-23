@@ -47,3 +47,14 @@ export type TradeViewSlug = { slug: string };
 export function tradeViewPath(slug: string): string {
   return `/servicios/${slug}`;
 }
+
+/** AI crawlers named explicitly in robots.txt. Each group mirrors the wildcard group's rules exactly. */
+export const AI_CRAWLERS = ["GPTBot", "OAI-SearchBot", "ClaudeBot", "PerplexityBot", "Google-Extended"] as const;
+
+export type RobotsRule = { userAgent: string; allow?: string; disallow?: string[] };
+
+/** Production rules: one group per AI crawler, then the wildcard group. Same allow and disallow in each. */
+export function productionRobotRules(): RobotsRule[] {
+  const base = { allow: "/", disallow: [...PRIVATE_PATHS] };
+  return [...AI_CRAWLERS.map((userAgent) => ({ userAgent, ...base })), { userAgent: "*", ...base }];
+}

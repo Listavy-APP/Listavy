@@ -1,5 +1,5 @@
 import type { MetadataRoute } from "next";
-import { absoluteUrl, PRIVATE_PATHS } from "@/lib/seo/site";
+import { absoluteUrl, productionRobotRules } from "@/lib/seo/site";
 
 /** Preview and other non-production deployments disallow everything. Production lists the private areas. */
 export default function robots(): MetadataRoute.Robots {
@@ -8,7 +8,7 @@ export default function robots(): MetadataRoute.Robots {
     return { rules: { userAgent: "*", disallow: "/" } };
   }
   return {
-    rules: { userAgent: "*", allow: "/", disallow: [...PRIVATE_PATHS] },
+    rules: productionRobotRules(),
     sitemap: absoluteUrl("/sitemap.xml"),
   };
 }

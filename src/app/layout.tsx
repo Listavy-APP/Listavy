@@ -8,7 +8,9 @@ import { BottomNav } from "@/components/BottomNav";
 import { LegalFooter } from "@/components/LegalFooter";
 import { Loader } from "@/components/Loader";
 import { RegisterServiceWorker } from "@/components/RegisterServiceWorker";
+import { JsonLd } from "@/components/JsonLd";
 import { es } from "@/lib/i18n/es";
+import { organizationLd, websiteLd } from "@/lib/seo/site-jsonld";
 import { SITE_URL } from "@/lib/seo/site";
 import "./globals.css";
 
@@ -46,6 +48,8 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     <html lang="es-DO" className={manrope.variable}>
       <body>
         <a className="skip-link" href="#contenido">{es.common.skipToContent}</a>
+        <JsonLd data={organizationLd()} />
+        <JsonLd data={websiteLd()} />
         <Analytics />
         <CaptureReferral />
         <RegisterServiceWorker />
