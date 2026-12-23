@@ -24,17 +24,19 @@ jobs:
       - name: Decode upload keystore
         run: echo "${{ secrets.LISTAVY_KEYSTORE_B64 }}" | base64 -d > android-twa/upload-keystore.jks
 
+      - name: Set up Gradle 8.14.3
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.14.3
+
       - name: Generate Gradle wrapper
         working-directory: android-twa
         run: gradle wrapper --gradle-version 8.14.3
-        env:
-          ANDROID_HOME: ${{ env.ANDROID_HOME }}
 
       - name: Build release AAB
         working-directory: android-twa
         run: ./gradlew bundleRelease
         env:
-          ANDROID_HOME: ${{ env.ANDROID_HOME }}
           LISTAVY_KEYSTORE_PASSWORD: ${{ secrets.LISTAVY_KEYSTORE_PASSWORD }}
 
       - name: Upload AAB artifact
