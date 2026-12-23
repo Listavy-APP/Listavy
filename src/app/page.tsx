@@ -17,7 +17,6 @@ import { avatarUrl } from "@/lib/storage/proFiles";
 import { ProMiniCard } from "@/components/home/ProMiniCard";
 import { DateField } from "@/components/home/DateField";
 import { HomeIcon, type HomeIconName } from "@/components/home/HomeIcons";
-import { LandingFooter } from "@/components/home/LandingFooter";
 import type { ProCard } from "@/lib/types/database";
 import { isJobUnit } from "@/lib/domain/price-unit";
 import { JsonLd } from "@/components/JsonLd";
@@ -276,7 +275,6 @@ async function HomeContent({ searchParams }: { searchParams: Promise<HomeParams>
       </section>
 
       {/* 9. Landing footer. The shared footer is hidden on this page. */}
-      <LandingFooter />
     </div>
   );
 }

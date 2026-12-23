@@ -1180,7 +1180,7 @@ body:has(.pick-bar) .page { padding-bottom: 160px; }
 body:has(.admin-shell) .app-header,
 body:has(.admin-shell) .bottom-nav,
 body:has(.admin-shell) .legal-footer { display: none !important; }
-body:has(.admin-shell) main.page { max-width: none; padding: 0; min-height: 100dvh; }
+body:has(.admin-shell) .page { max-width: none; padding: 0; min-height: 100dvh; }
 
 .admin-shell { display: flex; min-height: 100dvh; background: #f8fafc; color: var(--ink); }
 
@@ -1537,7 +1537,7 @@ body:has(.landing) .legal-footer { display: none !important; }
 .landing .tile-body { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px; }
 .landing .tile-text { display: flex; flex-direction: column; gap: 2px; }
 .landing .tile-name { font-weight: 700; }
-.landing .tile-price { font-size: 13px; color: #64748B; }
+.landing .tile-price { font-size: 13px; }
 
 .landing .rail { display: flex; gap: 14px; overflow-x: auto; padding-bottom: 8px; scroll-snap-type: x mandatory; }
 .landing .rail > * { flex: 0 0 min(260px, 78%); scroll-snap-align: start; }
@@ -1561,7 +1561,9 @@ body:has(.landing) .legal-footer { display: none !important; }
 .why-item strong, .why-item span { display: block; }
 .why-item span { font-size: 14px; color: #64748B; margin-top: 2px; }
 
-.landing-footer { margin-top: 48px; background: #fff; border-top: 1px solid var(--line); color: var(--ink); }
+.landing-footer { display: none; margin-top: 48px; background: #fff; border-top: 1px solid var(--line); color: var(--ink); }
+/* Rendered once in the layout, outside <main>. Shown only on the landing page; spacing matches the old in-page flow (28px gap + 48px margin). */
+body:has(.landing) .landing-footer { display: block; margin-top: 76px; }
 .landing-footer-row { max-width: 1120px; margin: 0 auto; padding: 24px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 16px 24px; }
 .landing-footer-main { justify-content: space-between; }
 .landing-footer-brand { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }

@@ -1,10 +1,11 @@
 import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
-import type { ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
 import { Analytics } from "@/components/Analytics";
 import { AppHeader } from "@/components/AppHeader";
 import { CaptureReferral } from "@/components/CaptureReferral";
 import { BottomNav } from "@/components/BottomNav";
+import { LandingFooter } from "@/components/home/LandingFooter";
 import { LegalFooter } from "@/components/LegalFooter";
 import { Loader } from "@/components/Loader";
 import { RegisterServiceWorker } from "@/components/RegisterServiceWorker";
@@ -53,12 +54,17 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <Analytics />
         <CaptureReferral />
         <RegisterServiceWorker />
-        <main id="contenido" tabIndex={-1} className="page">
-          <Loader />
+        <div className="page">
           <AppHeader />
-          {children}
+          <main id="contenido" tabIndex={-1}>
+            <Loader />
+            {children}
+          </main>
           <LegalFooter />
-        </main>
+          <Suspense fallback={null}>
+            <LandingFooter />
+          </Suspense>
+        </div>
         <BottomNav />
       </body>
     </html>

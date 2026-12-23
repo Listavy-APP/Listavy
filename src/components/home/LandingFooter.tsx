@@ -2,6 +2,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { es } from "@/lib/i18n/es";
 import { HomeIcon } from "@/components/home/HomeIcons";
+import { connection } from "next/server";
 
 /**
  * App store badges stay hidden until the store listings are live. Flip to true when they are.
@@ -13,7 +14,9 @@ const APP_BADGES_ENABLED = false;
  * Landing-only footer, light. Two rows: the main band (lockup, links, Instagram) and the bottom bar
  * (copyright, contact, legal). Each link appears once. The shared LegalFooter is hidden on this page.
  */
-export function LandingFooter() {
+export async function LandingFooter() {
+  // Dynamic on purpose: the year is read per request, so the static shell can prerender.
+  await connection();
   const year = new Date().getFullYear();
   return (
     <footer className="landing-footer">
