@@ -8,6 +8,7 @@ import {
   createPayoutIntent, confirmPayoutIntent, cancelPayoutIntent, retrievePayoutIntent, retrieveFinancialAccount, pick,
 } from "../_shared/payments/payouts.ts";
 import { StripeV2Error } from "../_shared/payments/recipient.ts";
+import { cancelOutcome, isStuck, stuckIntentAction } from "../_shared/payments/payout-stuck.ts";
 
 // Sends queued Global Payouts. Runs only when global_payouts_sending_enabled is true (default OFF).
 // Per batch: quote (create, manual) → store the quote → funding check against the quoted debit → confirm.
@@ -95,6 +96,38 @@ Deno.serve(async (req: Request) => {
     }
   }
 
+  // 0b. Stuck intents (policy 5): a batch quoted for more than 24h whose PayoutIntent Stripe reports as
+  // requires_action is canceled, and the batch fails (the pro is notified, items are held for admin).
+  // A refused cancel escalates once and is not retried. Other errors retry on the next run.
+  const { data: quoted } = await admin.from("payout_batches").select("id, pro_id, updated_at, payout_intent_id")
+    .eq("status", "quoted").not("payout_intent_id", "is", null).limit(5);
+  for (const b of quoted ?? []) {
+    if (!isStuck(b.updated_at as string, new Date())) continue;
+    const batchId = b.id as string;
+    const piId = b.payout_intent_id as string;
+    try {
+      const current = await retrievePayoutIntent(cfg, piId);
+      if (stuckIntentAction(typeof current.status === "string" ? current.status : null) !== "cancel") continue;
+      let outcome: "canceled" | "not_cancelable" | "error" = "canceled";
+      try {
+        await cancelPayoutIntent(cfg, piId, `payout-batch-${batchId}:stuck-cancel`);
+      } catch (cancelErr) {
+        outcome = cancelErr instanceof StripeV2Error && cancelErr.code === NOT_CANCELABLE_CODE ? "not_cancelable" : "error";
+        if (outcome === "error") throw cancelErr;
+      }
+      const next = cancelOutcome(outcome);
+      if (next === "escalate") {
+        await admin.rpc("payout_record_escalation", { p_batch: batchId, p_reason: "intent_not_cancelable", p_details: {} });
+        results.push({ pro_id: b.pro_id as string, result: "stuck_escalated", batch_id: batchId, detail: "intent_not_cancelable" });
+      } else {
+        await setStatus(admin, batchId, "failed", { failure_reason: "stuck_requires_action" });
+        results.push({ pro_id: b.pro_id as string, result: "stuck_canceled", batch_id: batchId });
+      }
+    } catch (e) {
+      results.push({ pro_id: b.pro_id as string, result: "stuck_error", batch_id: batchId, detail: errText(e) });
+    }
+  }
+
   // 1. Batches waiting for funding: re-check and confirm. One attempt per run, never a loop.
   const { data: waiting } = await admin.from("payout_batches").select("id, pro_id, payout_intent_id")
     .eq("status", "needs_funding").not("payout_intent_id", "is", null).limit(20);
@@ -140,7 +173,9 @@ Deno.serve(async (req: Request) => {
       results.push({ pro_id: proId, result: "error", detail: errText(e) });
     }
   }
-  return json({ results });
+  // 3. Escalation scan (Part B): unresolved failed/returned batches and stale pending batches. Idempotent in SQL.
+  const { data: escalations, error: scanErr } = await admin.rpc("payout_escalation_scan", { p_now: new Date().toISOString() });
+  return json({ results, escalations: scanErr ? `error: ${scanErr.message}` : Number(escalations ?? 0) });
 });
 
 function errText(e: unknown): string {

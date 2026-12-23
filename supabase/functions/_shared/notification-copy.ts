@@ -118,6 +118,13 @@ export function renderEmail(kind: string, data: Record<string, unknown>, ctx: Co
         text: `${hi}\n\nHay una respuesta en tu ticket de soporte.${subject}\n\nRevísala aquí: ${ctx.appUrl}/ayuda/tickets/${data.ticket_id ?? ""}${footer()}`,
       };
     }
+    case "payout_problem": {
+      const amount = typeof data.amount_dop === "number" ? `RD$${data.amount_dop.toLocaleString("es-DO")}` : "tu pago";
+      return {
+        subject: "Hubo un problema con tu pago",
+        text: `${hi}\n\nTu pago de ${amount} no pudo completarse. Ya lo estamos revisando — no tienes que hacer nada. Te avisaremos cuando se resuelva.\n\nDetalles: ${ctx.appUrl}/pro/pagos${footer()}`,
+      };
+    }
     case "recurring_auto_paused": {
       const trade = tradeName(typeof data.trade === "string" ? data.trade : undefined, ctx.tradeLabel);
       return {
@@ -147,6 +154,7 @@ export function linkFor(kind: string, data: Record<string, unknown>): string | n
   const ticket = typeof data.ticket_id === "string" && ID_RE.test(data.ticket_id) ? data.ticket_id : null;
   if (kind === "support_reply") return ticket ? `/ayuda/tickets/${ticket}` : "/ayuda/tickets";
   if (kind.startsWith("recurring_")) return "/cuenta/recurrentes";
+  if (kind === "payout_problem" || kind === "pago_problema") return "/pro/pagos";
   return job ? `/trabajos/${job}` : null;
 }
 

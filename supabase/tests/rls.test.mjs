@@ -57,8 +57,10 @@ await db.exec(`
   create schema vault;
   create table vault.decrypted_secrets (id uuid primary key default gen_random_uuid(), name text, decrypted_secret text);
   create schema net;
+  -- Records every dispatch so tests can count notifications. Each call is one channel send.
+  create table net.calls (id bigserial primary key, url text, body jsonb);
   create or replace function net.http_post(url text, headers jsonb, body jsonb) returns bigint
-    language sql as $$ select 1::bigint $$;
+    language plpgsql as $$ begin insert into net.calls (url, body) values (url, body); return 1; end $$;
 
   create schema storage;
   create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
@@ -5731,6 +5733,164 @@ await check("payout failure: the real transitions still work (paid → returned;
     const { batch } = await batchAt("pending");
     await db.query(`select public.set_payout_batch_status('${batch}', 'failed', '{"failure_reason":"x"}'::jsonb)`);
     assert.equal((await batchOf(batch)).status, "failed");
+  });
+});
+
+// ---- 0129: hold, problem notifications, escalation. Each check rolls back. ----
+
+const dispatchesOf = async (kind) =>
+  Number((await db.query(`select count(*)::int as n from net.calls where body->>'kind' = '${kind}'`)).rows[0].n);
+
+await check("0129 hold: a failed batch's items are held, and the next runner pass does not re-batch them", async () => {
+  await withRollback(async () => {
+    await db.exec(`delete from public.payout_queue_items where pro_id = '${PRO}'`);
+    const a = await queuePayment(3000);
+    const batch = (await db.query(`select * from public.open_payout_batch('${PRO}')`)).rows[0].new_batch_id;
+    await db.query(`select public.set_payout_batch_status('${batch}', 'failed', '{"failure_reason":"x"}'::jsonb)`);
+    const held = await itemOf(a);
+    assert.equal(held.batch_id, null, "unlinked from the failed batch");
+    assert.notEqual(held.held_at, null, "held");
+    assert.equal(held.last_batch_id, batch);
+    const pass = (await db.query(`select * from public.open_payout_batch('${PRO}')`)).rows;
+    assert.equal(pass.length, 0, "a later pass opens no batch for held items");
+    assert.equal((await itemOf(a)).batch_id, null, "still not batched");
+  });
+});
+
+await check("0129 hold: returned holds the same way (no automatic re-send)", async () => {
+  await withRollback(async () => {
+    const { a, batch } = await batchAt("paid");
+    await db.query(`select public.set_payout_batch_status('${batch}', 'returned', '{"failure_reason":"returned"}'::jsonb)`);
+    assert.notEqual((await itemOf(a)).held_at, null);
+    assert.equal((await db.query(`select * from public.open_payout_batch('${PRO}')`)).rows.length, 0);
+  });
+});
+
+await check("0129 release: an admin release clears the hold, and the next pass batches the items", async () => {
+  await withRollback(async () => {
+    await db.exec(`delete from public.payout_queue_items where pro_id = '${PRO}'`);
+    const a = await queuePayment(3000);
+    const batch = (await db.query(`select * from public.open_payout_batch('${PRO}')`)).rows[0].new_batch_id;
+    await db.query(`select public.set_payout_batch_status('${batch}', 'failed', '{"failure_reason":"x"}'::jsonb)`);
+    const released = (await asSession(ADMIN, "aal2", `select public.admin_release_payout_items('${batch}') as n`)).rows[0].n;
+    assert.equal(Number(released), 1, "one item released");
+    assert.equal((await itemOf(a)).held_at, null, "hold cleared");
+    const next = (await db.query(`select * from public.open_payout_batch('${PRO}')`)).rows[0];
+    assert.ok(next?.new_batch_id, "the next pass opens a batch");
+    assert.equal((await itemOf(a)).batch_id, next.new_batch_id, "the released item is in the new batch");
+  });
+});
+
+await check("0129 release: a non-admin cannot release, and a batch that is not failed or returned cannot be released", async () => {
+  await withRollback(async () => {
+    const { batch } = await batchAt("failed");
+    await assert.rejects(() => asOwner(PRO, async () => db.query(`select public.admin_release_payout_items('${batch}')`)));
+  });
+  await withRollback(async () => {
+    const { batch } = await batchAt("quoted");
+    await assert.rejects(() => asSession(ADMIN, "aal2", `select public.admin_release_payout_items('${batch}')`), /no está fallido ni devuelto/);
+  });
+});
+
+await check("0129 notify: failed sends one push and one email, once; a re-delivered failed and a later returned send nothing more", async () => {
+  await withRollback(async () => {
+    await db.exec("insert into vault.decrypted_secrets (name, decrypted_secret) values ('push_secret', 'test-secret')");
+    await db.exec(`update public.profiles set email_verified_at = now() where id = '${PRO}'`);
+    const before = await dispatchesOf("payout_problem");
+    const { batch } = await batchAt("quoted");
+    await db.query(`select public.set_payout_batch_status('${batch}', 'failed', '{"failure_reason":"x"}'::jsonb)`);
+    assert.equal((await dispatchesOf("payout_problem")) - before, 2, "push + email");
+    await db.query(`select public.set_payout_batch_status('${batch}', 'failed', '{"failure_reason":"x"}'::jsonb)`);
+    await db.query(`select public.set_payout_batch_status('${batch}', 'returned', '{"failure_reason":"x"}'::jsonb)`);
+    assert.equal((await dispatchesOf("payout_problem")) - before, 2, "same-state and ignored transitions do not notify");
+  });
+});
+
+await check("0129 notify: returned from paid sends once; quoted, pending, needs_funding and paid send nothing", async () => {
+  await withRollback(async () => {
+    await db.exec("insert into vault.decrypted_secrets (name, decrypted_secret) values ('push_secret', 'test-secret')");
+    await db.exec(`update public.profiles set email_verified_at = now() where id = '${PRO}'`);
+    const before = await dispatchesOf("payout_problem");
+    const { batch } = await batchAt("paid");
+    assert.equal(await dispatchesOf("payout_problem"), before, "paid is quiet");
+    await db.query(`select public.set_payout_batch_status('${batch}', 'returned', '{"failure_reason":"returned"}'::jsonb)`);
+    assert.equal((await dispatchesOf("payout_problem")) - before, 2, "returned notifies once");
+  });
+  await withRollback(async () => {
+    await db.exec("insert into vault.decrypted_secrets (name, decrypted_secret) values ('push_secret', 'test-secret')");
+    await db.exec(`update public.profiles set email_verified_at = now() where id = '${PRO}'`);
+    const before = await dispatchesOf("payout_problem");
+    const { batch } = await batchAt("needs_funding");
+    await db.query(`select public.set_payout_batch_status('${batch}', 'pending', '{}'::jsonb)`);
+    assert.equal(await dispatchesOf("payout_problem"), before, "needs_funding and pending are quiet");
+  });
+});
+
+await check("0129 hold scope: a canceled batch keeps today's behavior (items return to the queue, not held)", async () => {
+  await withRollback(async () => {
+    const { a, batch } = await batchAt("quoted");
+    await db.query(`select public.set_payout_batch_status('${batch}', 'canceled', '{}'::jsonb)`);
+    const it = await itemOf(a);
+    assert.equal(it.held_at, null, "not held");
+    assert.equal(it.batch_id, null);
+    assert.ok((await db.query(`select * from public.open_payout_batch('${PRO}')`)).rows[0]?.new_batch_id, "re-batched as before");
+  });
+});
+
+await check("0129 escalation: an unresolved failed batch escalates after 48h, not before, and only once", async () => {
+  await withRollback(async () => {
+    const { batch } = await batchAt("quoted");
+    await db.query(`select public.set_payout_batch_status('${batch}', 'failed', '{"failure_reason":"x"}'::jsonb)`);
+    const count = async () => Number((await db.query(`select count(*)::int as n from public.admin_audit_log
+      where action = 'payout_escalation' and target_id = '${batch}'`)).rows[0].n);
+    await db.exec(`update public.payout_batches set updated_at = now() - interval '47 hours' where id = '${batch}'`);
+    await db.query(`select public.payout_escalation_scan(now())`);
+    assert.equal(await count(), 0, "not at 47h");
+    await db.exec(`update public.payout_batches set updated_at = now() - interval '49 hours' where id = '${batch}'`);
+    await db.query(`select public.payout_escalation_scan(now())`);
+    assert.equal(await count(), 1, "escalates at 49h");
+    await db.query(`select public.payout_escalation_scan(now())`);
+    assert.equal(await count(), 1, "a second scan adds nothing");
+  });
+});
+
+await check("0129 escalation: a released batch no longer counts as unresolved", async () => {
+  await withRollback(async () => {
+    const { batch } = await batchAt("quoted");
+    await db.query(`select public.set_payout_batch_status('${batch}', 'failed', '{"failure_reason":"x"}'::jsonb)`);
+    await db.exec(`update public.payout_batches set updated_at = now() - interval '49 hours' where id = '${batch}'`);
+    await asSession(ADMIN, "aal2", `select public.admin_release_payout_items('${batch}')`);
+    await db.query(`select public.payout_escalation_scan(now())`);
+    const n = Number((await db.query(`select count(*)::int as n from public.admin_audit_log
+      where action = 'payout_escalation' and target_id = '${batch}'`)).rows[0].n);
+    assert.equal(n, 0, "released items do not escalate");
+  });
+});
+
+await check("0129 stale pending: alerts after 3 business days, not on day 2 and not on day 3", async () => {
+  await withRollback(async () => {
+    const { batch } = await batchAt("pending");
+    // Monday 21 Dec 2026, 12:00 Santo Domingo (UTC-4).
+    await db.exec(`update public.payout_batches set updated_at = '2026-12-21T16:00:00Z' where id = '${batch}'`);
+    const alertsAt = async (now) => {
+      await db.query(`select public.payout_escalation_scan('${now}')`);
+      return Number((await db.query(`select count(*)::int as n from public.admin_audit_log
+        where action = 'payout_stale_pending' and target_id = '${batch}'`)).rows[0].n);
+    };
+    assert.equal(await alertsAt("2026-12-23T16:00:00Z"), 0, "Wednesday: day 2");
+    assert.equal(await alertsAt("2026-12-24T16:00:00Z"), 0, "Thursday: 3 business days, not more than 3");
+    assert.equal(await alertsAt("2026-12-25T16:00:00Z"), 1, "Friday: 4 business days, alert");
+    assert.equal(await alertsAt("2026-12-25T16:00:00Z"), 1, "no repeat on a second scan");
+  });
+});
+
+await check("0129 record escalation: one row per batch per reason, from the runner", async () => {
+  await withRollback(async () => {
+    const { batch } = await batchAt("quoted");
+    const first = (await db.query(`select public.payout_record_escalation('${batch}', 'intent_not_cancelable', '{}'::jsonb) as ok`)).rows[0].ok;
+    const second = (await db.query(`select public.payout_record_escalation('${batch}', 'intent_not_cancelable', '{}'::jsonb) as ok`)).rows[0].ok;
+    assert.equal(first, true);
+    assert.equal(second, false);
   });
 });
 
