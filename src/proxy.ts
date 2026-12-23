@@ -47,7 +47,7 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    // Skip static files, the PWA manifest, the service worker, and the llms.txt summary.
-    "/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest|sw.js|brand/|icon-192.png|icon-512.png|icon-maskable-512.png|apple-touch-icon.png|llms.txt).*)",
+    // Skip static files, the PWA manifest, the service worker, the llms.txt summary, and /.well-known/ (Digital Asset Links).
+    "/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest|sw.js|brand/|icon-192.png|icon-512.png|icon-maskable-512.png|apple-touch-icon.png|llms.txt|\\.well-known/).*)",
   ],
 };

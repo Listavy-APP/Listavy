@@ -1,0 +1,40 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Release signing. The password comes from the environment, never from a file in the repo.
+// Set LISTAVY_KEYSTORE_PASSWORD before running ./gradlew bundleRelease.
+def keystorePassword = System.getenv("LISTAVY_KEYSTORE_PASSWORD") ?: ""
+
+android {
+    namespace "com.listavy.app"
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "com.listavy.app"
+        minSdk 21
+        targetSdk 35
+        versionCode 1
+        versionName "1.0.0"
+    }
+
+    signingConfigs {
+        release {
+            storeFile file("../upload-keystore.jks")
+            storePassword keystorePassword
+            keyAlias "listavy-upload"
+            keyPassword keystorePassword
+        }
+    }
+
+    buildTypes {
+        release {
+            signingConfig signingConfigs.release
+            minifyEnabled false
+        }
+    }
+}
+
+dependencies {
+    implementation "com.google.androidbrowserhelper:androidbrowserhelper:2.5.0"
+}

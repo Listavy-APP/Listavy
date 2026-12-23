@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.listavy.app",
+      "sha256_cert_fingerprints": [
+        "3C:C3:8E:1E:52:E2:CA:1B:7D:B6:DB:AF:F8:CC:97:C5:70:15:F9:5B:F3:26:E8:8B:B8:9F:84:4E:A1:FA:AB:FF"
+      ]
+    }
+  }
+]
