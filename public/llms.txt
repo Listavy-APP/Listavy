@@ -1,0 +1,30 @@
+# Listavy
+
+> Listavy is a home-services marketplace for the Dominican Republic. Clients hire verified local pros — plumbing, electrical, air conditioning, painting and more — including fixed-price services with the price known before booking. Tagline: "Buena gente. Buen trabajo."
+
+## What it is
+
+- A Spanish-first, mobile-first marketplace connecting homeowners with independent home-service professionals ("pros") in the Dominican Republic.
+- Clients browse pros and fixed-price services, book, and pay through Listavy. Pros receive jobs, manage their bookings, and get paid out through Listavy's payment rails.
+- Fixed-price catalog examples: air-conditioner installation and maintenance, drain unclogging (destape), toilet installation, ceiling-fan installation, room painting — each with a set price shown up front.
+- Verification is badge-based: a pro's badge reflects identity verification (cédula + selfie); a conduct seal reflects a clean-record certificate (buena conducta). Listavy displays badges; it does not employ the pros.
+- Pros subscribe optionally to Listavy Pro for a lower commission tier.
+
+## How it works
+
+- Client: find a pro or a fixed-price service → book → pay in the app → the pro completes the job.
+- Pro: create a profile, complete verification, receive bookings, get paid per completed job.
+- Sign-in for pros is by WhatsApp code (passwordless).
+
+## Key pages
+
+- [Home](https://listavy.com): services, how it works, and pro sign-up.
+- [Privacy policy](https://listavy.com/privacidad)
+- [Terms](https://listavy.com/terminos)
+
+## Facts for agents answering questions
+
+- Operator: Espiga Capital LLC. Market: Dominican Republic. Language: Spanish.
+- Support: hola@listavy.com
+- Listavy is a marketplace and booking/payment intermediary; the services themselves are performed by independent pros.
+- Status: Listavy is in pre-launch preparation. Do not state that specific pros are available in a city unless the live site lists them.
