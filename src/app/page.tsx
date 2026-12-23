@@ -20,6 +20,8 @@ import { HomeIcon, type HomeIconName } from "@/components/home/HomeIcons";
 import { LandingFooter } from "@/components/home/LandingFooter";
 import type { ProCard } from "@/lib/types/database";
 import { isJobUnit } from "@/lib/domain/price-unit";
+import { JsonLd } from "@/components/JsonLd";
+import { serviceListLd } from "@/lib/seo/site-jsonld";
 
 /** Representative category photos only. They do not show a specific pro. */
 /** Lines without an entry here get the designed fallback tile (no stock photos). */
@@ -100,6 +102,7 @@ async function HomeContent({ searchParams }: { searchParams: Promise<HomeParams>
 
   return (
     <div className="home landing">
+      <JsonLd data={serviceListLd(services)} />
       {/* 1. Hero: eyebrow, H1, search pill (unchanged), visitor login. */}
       <section className="landing-hero">
         <div className="landing-hero-copy">

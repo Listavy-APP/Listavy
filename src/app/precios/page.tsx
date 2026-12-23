@@ -7,6 +7,8 @@ import { DIAGNOSTIC_BAND_DOP, formatRange, guideFor, type PriceGuideRow } from "
 import { listPriceGuides } from "@/lib/data/price-guides";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { BackBar } from "@/components/BackBar";
+import { JsonLd } from "@/components/JsonLd";
+import { serviceListLd } from "@/lib/seo/site-jsonld";
 
 export const metadata = pageMetadata({
   title: es.priceGuide.metaTitle,
@@ -37,6 +39,7 @@ async function PriceGuideContent() {
 
   return (
     <section className="stack">
+      <JsonLd data={serviceListLd(catalog)} />
       <BackBar href="/" />
       <h1>{es.priceGuide.title}</h1>
       <p className="muted">{es.priceGuide.intro}</p>
