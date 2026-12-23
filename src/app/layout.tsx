@@ -45,10 +45,11 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="es-DO" className={manrope.variable}>
       <body>
+        <a className="skip-link" href="#contenido">{es.common.skipToContent}</a>
         <Analytics />
         <CaptureReferral />
         <RegisterServiceWorker />
-        <main className="page">
+        <main id="contenido" tabIndex={-1} className="page">
           <Loader />
           <AppHeader />
           {children}

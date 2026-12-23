@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useRef, useState, type TouchEvent } from "react";
+import { useEffect, useRef, useState, type TouchEvent } from "react";
 import { useDialog } from "@/components/useDialog";
 import { CLIENT_TOUR_STEPS, CLIENT_TOUR_STRINGS } from "@/lib/onboarding/clientTour";
 import { tourFinishAction } from "@/lib/domain/clientTour";
@@ -26,6 +26,8 @@ export function ClientTour({ mode }: { mode: "first" | "replay" }) {
   const [dir, setDir] = useState<"next" | "back">("next");
   const containerRef = useRef<HTMLDivElement>(null);
   const touchStart = useRef<{ x: number; y: number } | null>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const mounted = useRef(false);
 
   const total = CLIENT_TOUR_STEPS.length;
   const step = CLIENT_TOUR_STEPS[index];
@@ -61,6 +63,16 @@ export function ClientTour({ mode }: { mode: "first" | "replay" }) {
     if (Math.abs(dx) < SWIPE_MIN || Math.abs(dx) < Math.abs(dy) * 1.5) return;
     go(dx < 0 ? index + 1 : index - 1);
   }
+
+  // Each step change swaps the Next button for the finish link on the last step, which drops focus.
+  // Move focus to the step title instead, so keyboard and screen reader users stay in place.
+  useEffect(() => {
+    if (!mounted.current) {
+      mounted.current = true;
+      return;
+    }
+    titleRef.current?.focus();
+  }, [index]);
 
   // Escape skips. Focus stays in the dialog and returns to the previous element on close (8f hook).
   useDialog(open, () => close(), containerRef);
@@ -105,7 +117,7 @@ export function ClientTour({ mode }: { mode: "first" | "replay" }) {
               <Image src={step.image} alt={step.alt} width={480} height={308} sizes="320px" className="tour-photo" />
             </div>
             <p className="tour-kicker">{step.kicker}</p>
-            <h2 id="tour-title">{step.title}</h2>
+            <h2 id="tour-title" ref={titleRef} tabIndex={-1}>{step.title}</h2>
             <p className="tour-subtitle">{step.subtitle}</p>
             <p id="tour-body" className="tour-body">{step.body}</p>
           </div>
