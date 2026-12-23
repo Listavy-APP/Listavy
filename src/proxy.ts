@@ -47,7 +47,7 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    // Skip static files, the PWA manifest, and the service worker.
-    "/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest|sw.js|brand/|icon-192.png|icon-512.png|icon-maskable-512.png|apple-touch-icon.png).*)",
+    // Skip static files, the PWA manifest, the service worker, and the llms.txt summary.
+    "/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest|sw.js|brand/|icon-192.png|icon-512.png|icon-maskable-512.png|apple-touch-icon.png|llms.txt).*)",
   ],
 };
