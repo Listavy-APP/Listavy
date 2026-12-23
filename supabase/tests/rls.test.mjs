@@ -5672,6 +5672,68 @@ await check("0126 set_payout_batch_status: needs_funding and pending keep items 
   });
 });
 
+// ---- Payout failure handling (2026-12-23): batch status must never regress out of a terminal or paid state. ----
+// Webhook events are re-read from Stripe, but they arrive out of order. A stale intent event (posted → pending,
+// canceled) must not move a batch backward or unlink items that were already paid.
+async function batchAt(status) {
+  await db.exec(`delete from public.payout_queue_items where pro_id = '${PRO}'`);
+  const a = await queuePayment(3000);
+  const batch = (await db.query(`select * from public.open_payout_batch('${PRO}')`)).rows[0].new_batch_id;
+  await db.query(`select public.set_payout_batch_status('${batch}', '${status}', '{}'::jsonb)`);
+  return { a, batch };
+}
+
+await check("payout failure: a stale pending event cannot move a paid batch back to pending", async () => {
+  await withRollback(async () => {
+    const { batch } = await batchAt("paid");
+    await db.query(`select public.set_payout_batch_status('${batch}', 'pending', '{}'::jsonb)`);
+    assert.equal((await batchOf(batch)).status, "paid", "paid is kept");
+  });
+});
+
+await check("payout failure: a stale canceled event cannot unlink the items of a paid batch (double-pay guard)", async () => {
+  await withRollback(async () => {
+    const { a, batch } = await batchAt("paid");
+    await db.query(`select public.set_payout_batch_status('${batch}', 'canceled', '{"failure_reason":"stale"}'::jsonb)`);
+    assert.equal((await batchOf(batch)).status, "paid", "paid is kept");
+    assert.equal((await itemOf(a)).batch_id, batch, "paid items stay on the batch; nothing is re-batched");
+  });
+});
+
+await check("payout failure: returned is terminal; a stale pending event cannot revive it", async () => {
+  await withRollback(async () => {
+    const { batch } = await batchAt("returned");
+    await db.query(`select public.set_payout_batch_status('${batch}', 'pending', '{}'::jsonb)`);
+    assert.equal((await batchOf(batch)).status, "returned");
+  });
+});
+
+await check("payout failure: failed is terminal; a later paid or pending event cannot revive it", async () => {
+  await withRollback(async () => {
+    const { batch } = await batchAt("failed");
+    await db.query(`select public.set_payout_batch_status('${batch}', 'paid', '{}'::jsonb)`);
+    await db.query(`select public.set_payout_batch_status('${batch}', 'pending', '{}'::jsonb)`);
+    assert.equal((await batchOf(batch)).status, "failed");
+  });
+});
+
+await check("payout failure: the real transitions still work (paid → returned; pending → failed; same-state update)", async () => {
+  await withRollback(async () => {
+    const { a, batch } = await batchAt("paid");
+    await db.query(`select public.set_payout_batch_status('${batch}', 'paid', '{"raw":{"ok":true}}'::jsonb)`);
+    assert.equal((await batchOf(batch)).status, "paid", "same-state update is allowed");
+    await db.query(`select public.set_payout_batch_status('${batch}', 'returned', '{"failure_reason":"returned"}'::jsonb)`);
+    assert.equal((await batchOf(batch)).status, "returned");
+    assert.equal((await itemOf(a)).batch_id, null, "returned unlinks the items so they can be re-sent");
+    assert.equal((await itemOf(a)).last_batch_id, batch);
+  });
+  await withRollback(async () => {
+    const { batch } = await batchAt("pending");
+    await db.query(`select public.set_payout_batch_status('${batch}', 'failed', '{"failure_reason":"x"}'::jsonb)`);
+    assert.equal((await batchOf(batch)).status, "failed");
+  });
+});
+
 // ---- 0127: post-release refund nets an unsent queued share instead of a recovery row. Each check rolls back. ----
 
 // A released payment with a queue item (amount 5280 = net share of 6000). Optionally batched into a quoted or
