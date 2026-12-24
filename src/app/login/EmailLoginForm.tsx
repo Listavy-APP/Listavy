@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState, type FormEvent } from "react";
-import { sendEmailLoginCode, verifyEmailLoginCode } from "@/lib/data/auth";
+import { reviewerLoginFallback, sendEmailLoginCode, verifyEmailLoginCode } from "@/lib/data/auth";
 import { es } from "@/lib/i18n/es";
 import { createSupabaseBrowserClient } from "@/lib/supabase/browser";
 import { recordLegalAcceptance } from "@/lib/data/legal";
@@ -94,7 +94,12 @@ export function EmailLoginForm({ next }: { next: string }) {
     try {
       const supabase = createSupabaseBrowserClient();
       if (!verified.current) {
-        await verifyEmailLoginCode(supabase, sentTo, code);
+        try {
+          await verifyEmailLoginCode(supabase, sentTo, code);
+        } catch (otpError) {
+          // Play reviewer fallback: one server-side account, one call. Any other failure shows the normal error.
+          if (!(await reviewerLoginFallback(supabase, sentTo, code))) throw otpError;
+        }
         verified.current = true;
       }
       // Recorded before leaving, same as the phone form.
