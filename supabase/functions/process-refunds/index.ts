@@ -1,5 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { providerFor } from "../_shared/payments/provider.ts";
+import { resolveAppStripeKey } from "../_shared/payments/app-mode.ts";
 
 // Sends full refunds for cancelled jobs with a held payment. Called every 15 min by pg_cron through pg_net.
 // Each refund gets one provider refund. The idempotency key and the refund_id metadata tie a retry
@@ -12,9 +13,9 @@ function json(body: unknown, status = 200) {
 Deno.serve(async (req: Request) => {
   if (req.method !== "POST") return json({ error: "Método no permitido." }, 405);
 
-  // Test-only guard, same as the other payment functions. Remove with the live-mode slice.
-  const stripeKey = Deno.env.get("STRIPE_SECRET_KEY") ?? "";
-  if (!stripeKey.startsWith("sk_test_")) return json({ error: "Pagos no disponibles." }, 503);
+  const app = resolveAppStripeKey(Deno.env.get("STRIPE_SECRET_KEY"));
+  if (!app.ok) return json({ error: "Pagos no disponibles." }, 503);
+  const stripeKey = app.key;
 
   const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
     auth: { persistSession: false },

@@ -8,10 +8,11 @@
 //   4. close_pro_profile (service role): re-checks the blockers under a row lock, withdraws pending
 //      quotes, sets closed_at, and returns the account to a client role. Idempotent.
 // Connect accounts and payment records are not touched. History stays. See the 0082 migration.
-// Test mode only (sk_test_), like the other Pro plan functions.
+// Key and mode come from _shared/payments/app-mode.ts (sk_test_ or sk_live_).
 
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { providerFor } from "../_shared/payments/provider.ts";
+import { resolveAppStripeKey } from "../_shared/payments/app-mode.ts";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -35,8 +36,9 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json({ error: "Método no permitido." }, 405);
 
-  const stripeKey = Deno.env.get("STRIPE_SECRET_KEY") ?? "";
-  if (!stripeKey.startsWith("sk_test_")) return json({ error: "Pagos no disponibles." }, 503);
+  const app = resolveAppStripeKey(Deno.env.get("STRIPE_SECRET_KEY"));
+  if (!app.ok) return json({ error: "Pagos no disponibles." }, 503);
+  const stripeKey = app.key;
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
   const anonKey = Deno.env.get("SUPABASE_ANON_KEY")!;

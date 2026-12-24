@@ -1,6 +1,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { providerFor } from "../_shared/payments/provider.ts";
 import { isConfirmedRejection, releaseKey } from "../_shared/payments/release-key.ts";
+import { resolveAppStripeKey } from "../_shared/payments/app-mode.ts";
 
 // Pays pros 24 h after approval. Called every 15 min by pg_cron through pg_net.
 // Each payment gets one provider transfer. The idempotency key is the payment id plus a key version
@@ -14,9 +15,9 @@ function json(body: unknown, status = 200) {
 Deno.serve(async (req: Request) => {
   if (req.method !== "POST") return json({ error: "Método no permitido." }, 405);
 
-  // Test-only guard, same as stripe-checkout. Remove with the live-mode slice.
-  const stripeKey = Deno.env.get("STRIPE_SECRET_KEY") ?? "";
-  if (!stripeKey.startsWith("sk_test_")) return json({ error: "Pagos no disponibles." }, 503);
+  const app = resolveAppStripeKey(Deno.env.get("STRIPE_SECRET_KEY"));
+  if (!app.ok) return json({ error: "Pagos no disponibles." }, 503);
+  const stripeKey = app.key;
 
   const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
     auth: { persistSession: false },

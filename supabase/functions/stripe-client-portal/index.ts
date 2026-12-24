@@ -1,5 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { providerFor } from "../_shared/payments/provider.ts";
+import { resolveAppStripeKey } from "../_shared/payments/app-mode.ts";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -18,8 +19,9 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json({ error: "Método no permitido." }, 405);
 
-  const stripeKey = Deno.env.get("STRIPE_SECRET_KEY") ?? "";
-  if (!stripeKey.startsWith("sk_test_")) return json({ error: "Pagos no disponibles." }, 503);
+  const app = resolveAppStripeKey(Deno.env.get("STRIPE_SECRET_KEY"));
+  if (!app.ok) return json({ error: "Pagos no disponibles." }, 503);
+  const stripeKey = app.key;
   const configurationId = Deno.env.get("STRIPE_CLIENT_PORTAL_CONFIG_ID") ?? "";
   if (!configurationId.startsWith("bpc_")) return json({ error: "Pagos no disponibles." }, 503);
 
@@ -41,7 +43,7 @@ Deno.serve(async (req: Request) => {
     .from("client_stripe_customers")
     .select("stripe_customer_id")
     .eq("profile_id", user.id)
-    .eq("stripe_mode", "test")
+    .eq("stripe_mode", app.mode)
     .maybeSingle();
   if (!row) return json({ url: null, reason: "no_customer" });
 
