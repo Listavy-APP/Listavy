@@ -74,6 +74,21 @@ export async function verifyEmailLoginCode(supabase: SupabaseClient, email: stri
   if (error) throw error;
 }
 
+/**
+ * Play reviewer fallback, used only after the normal email code check fails. The server accepts one
+ * account and one fixed code; every other request gets an error and the caller shows the normal failure.
+ * Returns true only when a session was set.
+ */
+export async function reviewerLoginFallback(supabase: SupabaseClient, email: string, code: string): Promise<boolean> {
+  const { data, error } = await supabase.functions.invoke("reviewer-login", { body: { email, code } });
+  if (error || !data?.access_token || !data?.refresh_token) return false;
+  const { error: setError } = await supabase.auth.setSession({
+    access_token: data.access_token,
+    refresh_token: data.refresh_token,
+  });
+  return !setError;
+}
+
 export async function signOut(supabase: SupabaseClient): Promise<void> {
   await supabase.auth.signOut();
 }
