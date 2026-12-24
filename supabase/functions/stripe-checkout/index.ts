@@ -2,6 +2,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import { splitPayment } from "./commission.ts";
 import { providerFor } from "../_shared/payments/provider.ts";
 import { ensureClientCustomer } from "../_shared/payments/client-customer.ts";
+import { resolveAppStripeKey } from "../_shared/payments/app-mode.ts";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -17,11 +18,9 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json({ error: "Método no permitido." }, 405);
 
-  // Test-only guard: this function refuses to run with anything but a test key.
-  const stripeKey = Deno.env.get("STRIPE_SECRET_KEY") ?? "";
-  if (!stripeKey.startsWith("sk_test_")) {
-    return json({ error: "Pagos no disponibles." }, 503);
-  }
+  const app = resolveAppStripeKey(Deno.env.get("STRIPE_SECRET_KEY"));
+  if (!app.ok) return json({ error: "Pagos no disponibles." }, 503);
+  const stripeKey = app.key;
   const appUrl = Deno.env.get("APP_URL") ?? "https://listavy-listavy.vercel.app";
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
   const anonKey = Deno.env.get("SUPABASE_ANON_KEY")!;
@@ -148,7 +147,7 @@ Deno.serve(async (req: Request) => {
     // One Stripe Customer per client, created here on first payment. Never at signup.
     const customerId = await ensureClientCustomer(
       {
-        mode: "test", // the guard above admits only sk_test_ keys
+        mode: app.mode, // sk_test_ → "test", sk_live_ → "live" (app-mode.ts)
         findStored: async (profileId, mode) => {
           const { data } = await admin
             .from("client_stripe_customers")
