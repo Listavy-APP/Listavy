@@ -43,3 +43,13 @@ next-env.d.ts
 # Local env files
 .env
 .env*.local
+
+# Capacitor iOS shell: generated output (cap sync and Xcode)
+ios/App/App/public/
+ios/App/App/capacitor.config.json
+ios/App/Pods/
+ios/App/build/
+build/
+ios/App/App.xcodeproj/xcuserdata/
+ios/App/App.xcodeproj/project.xcworkspace/xcuserdata/
+DerivedData/
