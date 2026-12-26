@@ -73,6 +73,7 @@ async function TradeList({ params }: { params: Params }) {
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdScript(json) }} />
       <h1 className="page-title">{label} en Santo Domingo</h1>
       <p className="lead">{es.seo.serviceIntro(label)}</p>
+      <p className="muted">{es.guarantee.short} <Link href="/garantia">{es.guarantee.more}</Link></p>
       <Link className="button" href={`/buscar?trade=${view.trade}`}>
         {es.seo.serviceCta}
       </Link>
