@@ -73,3 +73,20 @@ export function requestOrigin(req: Request): string {
   const proto = req.headers.get("x-forwarded-proto") ?? url.protocol.replace(":", "");
   return `${proto}://${host}`;
 }
+
+/**
+ * True when an anonymous (no token) request includes a tools/call that needs a token: a tool that is not public,
+ * or a name that is unknown. Handles a single JSON-RPC message or a batch. Anything else passes.
+ */
+export function anonymousBlocked(body: unknown, tools: ReadonlyArray<{ name: string; public?: boolean }>): boolean {
+  const messages = Array.isArray(body) ? body : [body];
+  for (const msg of messages) {
+    if (typeof msg !== "object" || msg === null) continue;
+    const m = msg as { method?: unknown; params?: { name?: unknown } };
+    if (m.method !== "tools/call") continue;
+    const name = typeof m.params?.name === "string" ? m.params.name : "";
+    const tool = tools.find((t) => t.name === name);
+    if (!tool || tool.public !== true) return true;
+  }
+  return false;
+}

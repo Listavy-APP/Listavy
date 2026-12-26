@@ -6,7 +6,7 @@
  */
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
-import { bearerToken, MCP_CORS_HEADERS, requestOrigin, resourceUrls, unauthorized, withCors } from "./http";
+import { anonymousBlocked, bearerToken, MCP_CORS_HEADERS, requestOrigin, resourceUrls, unauthorized, withCors } from "./http";
 import { registerTools, type Gate, type ToolDef } from "./tools";
 
 export type Principal = { subject: string; clientId: string; token: string; scopes: string[]; expiresAt?: number };
@@ -22,6 +22,11 @@ export type McpEndpoint<Ctx> = {
   verify: (token: string) => Promise<Principal | null>;
   /** Per-request context for the verified principal (data client, plan, language…). Built lazily, once. */
   context: (principal: Principal) => Promise<Ctx>;
+  /**
+   * Optional. When set, requests without a token are served with this context, but only for tools marked public.
+   * Unset (default, e.g. Onkiu): a request without a token gets 401, exactly as before.
+   */
+  anonymousContext?: () => Promise<Ctx>;
   tools: ToolDef<Ctx>[];
   gate?: Gate<Ctx>;
   onError?: (e: unknown, tool: string) => void;
@@ -33,21 +38,30 @@ export function createMcpHandler<Ctx>(ep: McpEndpoint<Ctx>) {
 
   async function POST(req: Request): Promise<Response> {
     const token = bearerToken(req);
-    if (!token) return unauthorized(metadataUrlFor(req));
+    if (!token) {
+      if (!ep.anonymousContext) return unauthorized(metadataUrlFor(req));
+      const body = await req.clone().json().catch(() => null);
+      if (anonymousBlocked(body, ep.tools)) return unauthorized(metadataUrlFor(req));
+      const anonCtx = ep.anonymousContext;
+      return serve(req, () => anonCtx(), undefined);
+    }
     const principal = await ep.verify(token).catch(() => null);
     if (!principal) return unauthorized(metadataUrlFor(req), "invalid_token", "The access token is invalid or expired");
 
     let ctx: Promise<Ctx> | null = null;
     const getCtx = () => (ctx ??= ep.context(principal));
+    return serve(req, getCtx, principal);
+  }
 
+  async function serve(req: Request, getCtx: () => Promise<Ctx>, principal: Principal | undefined): Promise<Response> {
     const server = new McpServer({ name: ep.name, version: ep.version }, { capabilities: { tools: {} }, ...(ep.instructions ? { instructions: ep.instructions } : {}) });
     registerTools(server, ep.tools, getCtx, { gate: ep.gate, onError: ep.onError, genericError: ep.genericError });
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     await server.connect(transport);
     try {
-      const res = await transport.handleRequest(req, {
+      const res = await transport.handleRequest(req, principal ? {
         authInfo: { token: principal.token, clientId: principal.clientId, scopes: principal.scopes, expiresAt: principal.expiresAt, extra: { subject: principal.subject } },
-      });
+      } : undefined);
       return withCors(res);
     } finally {
       await server.close().catch(() => {});

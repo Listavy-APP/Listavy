@@ -27,6 +27,7 @@ const ID = z.string().describe("Identificador UUID. UUID id.");
 /** Searches fixed-price services. City keeps services with a pro in that municipality. */
 export const searchServices = defineTool<ListavyCtx, { category: z.ZodOptional<typeof TRADE>; city: z.ZodOptional<typeof CITY> }>({
   name: "search_services",
+  public: true,
   title: "Buscar servicios a precio fijo / Search fixed-price services",
   description:
     "Busca servicios a precio fijo de Listavy por oficio y ciudad. Devuelve solo los servicios que Listavy publica con precio exacto; nunca inventa servicios ni precios. " +
@@ -56,6 +57,7 @@ export const searchServices = defineTool<ListavyCtx, { category: z.ZodOptional<t
 /** Full detail for one active service: exact price and the "Qué incluye" text. */
 export const getService = defineTool<ListavyCtx, { service_id: z.ZodString }>({
   name: "get_service",
+  public: true,
   title: "Ver servicio / Get service",
   description:
     "Devuelve un servicio a precio fijo activo: precio exacto y 'Qué incluye'. Requiere el id del servicio. " +
@@ -75,6 +77,7 @@ export const getService = defineTool<ListavyCtx, { service_id: z.ZodString }>({
 /** Public pro search: approved, not demo, in a city, optionally by trade. No phone numbers. */
 export const searchPros = defineTool<ListavyCtx, { trade: z.ZodOptional<typeof TRADE>; city: z.ZodOptional<typeof CITY> }>({
   name: "search_pros",
+  public: true,
   title: "Buscar profesionales / Search pros",
   description:
     "Busca profesionales aprobados en Listavy por oficio y ciudad. Muestra datos públicos y si tienen la insignia verificada. Sin teléfonos. " +
@@ -83,13 +86,14 @@ export const searchPros = defineTool<ListavyCtx, { trade: z.ZodOptional<typeof T
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   run: async (ctx, args) => {
     const cards = await listProCards(ctx.db, { trade: (args.trade ?? null) as never, city: (args.city ?? undefined) as City | undefined });
-    const visible = cards.filter((c) => !c.is_demo);
+    // Bounded: the first 20 matches. The assistant tells the user when there are more.
+    const visible = cards.filter((c) => !c.is_demo).slice(0, 20);
     const verified = await verifiedKindsByPro(ctx.db, visible.map((c) => ({ id: c.id, isCompany: c.pro_type === "company" })));
     const pros = visible.map((c) => proOut(c, verified.has(c.id)));
     const lines = pros.map((p) => `- ${p.name} · ${p.trade_label} · ${p.zone} · ${p.price_range_text}${p.verified ? " · ✓ verificado" : ""}`);
     const text = pros.length === 0
       ? "No encontré profesionales para esa búsqueda. No inventes ninguno. No pros found for that search."
-      : ["Profesionales aprobados:", ...lines].join("\n");
+      : ["Profesionales aprobados:", ...lines, ...(cards.length > 20 ? ["Hay más resultados; pide una zona o un oficio más específico. More results exist; narrow by trade or city."] : [])].join("\n");
     return { text, data: { pros } };
   },
 });
@@ -97,6 +101,7 @@ export const searchPros = defineTool<ListavyCtx, { trade: z.ZodOptional<typeof T
 /** One pro's public profile. Demo or unapproved pros answer "not found". */
 export const getProProfile = defineTool<ListavyCtx, { pro_id: z.ZodString }>({
   name: "get_pro_profile",
+  public: true,
   title: "Ver perfil profesional / Get pro profile",
   description:
     "Devuelve el perfil público de un profesional aprobado: nombre, oficio, zona, rango de precio y estado de verificación. Sin teléfono. " +
