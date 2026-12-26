@@ -156,6 +156,7 @@ export function FixedBookingForm(props: {
           </p>
           <p className="muted">{es.fixed.includesNote}</p>
           <p className="muted">{es.fixed.confirmBody}</p>
+          <p className="muted">{es.guarantee.short} <a href="/garantia">{es.guarantee.more}</a></p>
         </div>
       ) : null}
 

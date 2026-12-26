@@ -69,7 +69,7 @@ export async function LandingFooter() {
           <Link href="/terminos">{es.discover.footerTerms}</Link>
           <Link href="/privacidad">{es.discover.footerPrivacy}</Link>
           <Link href="/cancelacion">{es.discover.footerCancel}</Link>
-          <Link href="/ayuda" className="landing-footer-guarantee">
+          <Link href="/garantia" className="landing-footer-guarantee">
             <HomeIcon name="shield-check" size={18} />
             <span>{es.discover.footerGuarantee}</span>
           </Link>

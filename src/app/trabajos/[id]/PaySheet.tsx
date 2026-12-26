@@ -154,6 +154,8 @@ export function PaySheet(props: { jobId: string; quoteDop: number; creditDop: nu
         </li>
       </ul>
       {usd ? <p className="muted">{es.jobs.payUsd(usd, fx)}</p> : null}
+      <p className="muted">{es.jobs.payHeldNote}</p>
+      <p className="muted">{es.guarantee.short} <Link href="/garantia">{es.guarantee.more}</Link></p>
 
       <div className="stack" role="group" aria-labelledby="pay-promo-title">
         <span id="pay-promo-title" className="field-label">{es.promo.title}</span>
