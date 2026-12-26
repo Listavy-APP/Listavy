@@ -69,4 +69,20 @@ assert.equal(pro.verified, true);
 assert.equal("phone" in pro, false, "phone numbers never leave the MCP output");
 assert.equal("is_demo" in pro, false);
 
+// Kit: anonymous requests may call only public tools. Anything else, or an unknown name, needs a token.
+import { anonymousBlocked } from "../mcp-kit/http.ts";
+const kitTools = [
+  { name: "search_services", public: true },
+  { name: "get_booking_status" },
+];
+const call = (name: string) => ({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: {} } });
+assert.equal(anonymousBlocked(call("search_services"), kitTools), false, "public tool passes without a token");
+assert.equal(anonymousBlocked(call("get_booking_status"), kitTools), true, "protected tool needs a token");
+assert.equal(anonymousBlocked(call("unknown_tool"), kitTools), true, "unknown tool needs a token");
+assert.equal(anonymousBlocked([call("search_services"), call("get_booking_status")], kitTools), true, "a batch with one protected call is blocked");
+assert.equal(anonymousBlocked({ jsonrpc: "2.0", id: 1, method: "tools/list" }, kitTools), false, "tools/list passes");
+assert.equal(anonymousBlocked({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }, kitTools), false, "initialize passes");
+// Default is protected: a tool that never sets the flag (Onkiu) is blocked for anonymous callers.
+assert.equal(anonymousBlocked(call("draft_followup"), [{ name: "draft_followup" }]), true);
+
 console.log("mcp-listavy tests passed");

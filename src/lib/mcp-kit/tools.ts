@@ -25,6 +25,11 @@ export type ToolDef<Ctx, S extends ZodShape = ZodShape> = {
   /** Shown to the assistant. Write it in every language the product serves. */
   description: string;
   input: S;
+  /**
+   * true = callable without a token, on the endpoint's anonymous context (see McpEndpoint.anonymousContext).
+   * Default false: the token is required. Existing products are unaffected because they never set it.
+   */
+  public?: boolean;
   /** Honest hints: readOnlyHint / destructiveHint / idempotentHint / openWorldHint as the tool truly behaves. */
   annotations: Required<Pick<ToolAnnotations, "readOnlyHint" | "destructiveHint" | "idempotentHint" | "openWorldHint">>;
   run: (ctx: Ctx, args: z.infer<z.ZodObject<S>>) => Promise<ToolOutput>;

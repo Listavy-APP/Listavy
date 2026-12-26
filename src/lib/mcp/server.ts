@@ -1,5 +1,5 @@
 import { createMcpHandler, requestOrigin } from "@/lib/mcp-kit";
-import { verifyListavyToken, agentClient } from "./auth";
+import { agentClient, anonClient, verifyListavyToken } from "./auth";
 import { listavyTools, type ListavyCtx } from "./tools";
 
 export const MCP_PATH = "/api/mcp";
@@ -13,6 +13,7 @@ export const INSTRUCTIONS = [
   "Listavy is the home-services marketplace in the Dominican Republic. These tools are read-only.",
   "Rule: show only services and prices the tools return. Never invent services, prices or professionals.",
   "Listavy does not send messages or charge for you. To book, the user completes the booking in Listavy.",
+  "Services and pros are public and need no sign-in. Booking status needs the user to sign in.",
 ].join("\n");
 
 /** Listavy's endpoint for one request. Stateless, OAuth 2.1 bearer tokens from Supabase Auth. */
@@ -24,6 +25,7 @@ export function listavyMcp() {
     path: MCP_PATH,
     verify: verifyListavyToken,
     context: async (principal) => ({ db: agentClient(principal.token) }),
+    anonymousContext: async () => ({ db: anonClient() }),
     tools: listavyTools,
     genericError: "Algo salió mal. Intenta de nuevo. Something went wrong. Try again.",
     onError: (e, tool) => {

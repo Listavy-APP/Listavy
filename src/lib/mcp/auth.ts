@@ -47,3 +47,13 @@ export function agentClient(token: string): SupabaseClient {
     global: { headers: { Authorization: `Bearer ${token}` } },
   });
 }
+
+/**
+ * Anonymous client for the public catalog tools. Carries only the anon key, so RLS sees exactly what the public
+ * website sees. Never used for booking status, which needs the caller's own token.
+ */
+export function anonClient(): SupabaseClient {
+  return createClient(supabaseUrl(), supabaseAnonKey(), {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  });
+}
