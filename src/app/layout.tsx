@@ -34,6 +34,11 @@ export const metadata: Metadata = {
   appleWebApp: { capable: true, title: es.brand, statusBarStyle: "default" },
   openGraph: { siteName: "Listavy", locale: "es_DO", type: "website" },
   twitter: { card: "summary_large_image" },
+  // Search Console verification (rendered as meta tags in the site head).
+  verification: {
+    google: "gEbAb9dFr9lJm8YpP8b5b3X9iUfHkS3bV0c0aXqV7jA",
+    other: { "msvalidate.01": "2BDF5FCD5BC1B8A08B3A7F1B2FBC8C2E" },
+  },
   // Preview and other non-production deployments are never indexed.
   robots: nonProduction ? { index: false, follow: false } : undefined,
 };
