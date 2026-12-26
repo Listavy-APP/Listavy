@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-        <string>Listavy</string>
+	<string>Listavy</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -20,8 +20,16 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>Listavy usa la cámara para tomar fotos de verificación y del trabajo que compartes con tu profesional.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Listavy guarda en tu galería las fotos que decidas descargar.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Listavy usa tu galería para adjuntar fotos a tu solicitud o a tu verificación.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
@@ -29,10 +37,8 @@
 	</dict>
 	<key>UILaunchStoryboardName</key>
 	<string>LaunchScreen</string>
-	<key>UIRequiredDeviceCapabilities</key>
-	<array>
-		<string>armv7</string>
-	</array>
+	<key>UIStatusBarStyle</key>
+	<string>UIStatusBarStyleLightContent</string>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
@@ -48,15 +54,5 @@
 	</array>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
-	<key>NSCameraUsageDescription</key>
-	<string>Listavy usa la cámara para tomar fotos de verificación y del trabajo que compartes con tu profesional.</string>
-	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Listavy usa tu galería para adjuntar fotos a tu solicitud o a tu verificación.</string>
-	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>Listavy guarda en tu galería las fotos que decidas descargar.</string>
-	<key>UIStatusBarStyle</key>
-	<string>UIStatusBarStyleLightContent</string>
-	<key>ITSAppUsesNonExemptEncryption</key>
-	<false/>
 </dict>
 </plist>
