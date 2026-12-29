@@ -6,7 +6,7 @@
  */
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
-import { anonymousBlocked, bearerToken, MCP_CORS_HEADERS, requestOrigin, resourceUrls, unauthorized, withCors } from "./http";
+import { acceptsMcp, anonymousBlocked, bearerToken, MCP_CORS_HEADERS, notAcceptable, requestOrigin, resourceUrls, unauthorized, withCors } from "./http";
 import { registerTools, type Gate, type ToolDef } from "./tools";
 
 export type Principal = { subject: string; clientId: string; token: string; scopes: string[]; expiresAt?: number };
@@ -54,6 +54,8 @@ export function createMcpHandler<Ctx>(ep: McpEndpoint<Ctx>) {
   }
 
   async function serve(req: Request, getCtx: () => Promise<Ctx>, principal: Principal | undefined): Promise<Response> {
+    // Refuse a client that lacks the Accept headers before the SDK runs: its onerror would log a client error as a server error.
+    if (!acceptsMcp(req)) return notAcceptable();
     const server = new McpServer({ name: ep.name, version: ep.version }, { capabilities: { tools: {} }, ...(ep.instructions ? { instructions: ep.instructions } : {}) });
     registerTools(server, ep.tools, getCtx, { gate: ep.gate, onError: ep.onError, genericError: ep.genericError });
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });

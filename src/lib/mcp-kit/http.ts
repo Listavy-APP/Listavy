@@ -90,3 +90,23 @@ export function anonymousBlocked(body: unknown, tools: ReadonlyArray<{ name: str
   }
   return false;
 }
+
+/**
+ * True when the Accept header lists both application/json and text/event-stream (MCP Streamable HTTP).
+ * Same substring rule the SDK applies, so the check matches what the transport would have accepted.
+ */
+export function acceptsMcp(req: Request): boolean {
+  const accept = req.headers.get("accept") ?? "";
+  return accept.includes("application/json") && accept.includes("text/event-stream");
+}
+
+/**
+ * Clean 406 for a client that did not send the MCP Accept headers. Returned before the transport runs, so the SDK's
+ * onerror does not raise an error-level event for a client mistake. Same body the SDK returns.
+ */
+export function notAcceptable(): Response {
+  return withCors(new Response(JSON.stringify({ jsonrpc: "2.0", error: { code: -32000, message: "Not Acceptable: Client must accept both application/json and text/event-stream" }, id: null }), {
+    status: 406,
+    headers: { "Content-Type": "application/json" },
+  }));
+}
