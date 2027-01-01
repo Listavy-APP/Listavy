@@ -110,3 +110,23 @@ export function notAcceptable(): Response {
     headers: { "Content-Type": "application/json" },
   }));
 }
+
+/** True when a parsed JSON-RPC body (single message or batch) contains an initialize request. Mirrors the SDK's check. */
+export function isInitializeBody(body: unknown): boolean {
+  const messages = Array.isArray(body) ? body : [body];
+  return messages.some((m) => typeof m === "object" && m !== null && (m as { method?: unknown }).method === "initialize");
+}
+
+/**
+ * 400 for an Mcp-Protocol-Version header the server does not support, in the SDK's own shape. Returned before the
+ * transport runs, so the SDK's onerror does not raise an error-level event for a client mistake.
+ * Null when the header is absent or supported: those requests go to the SDK unchanged.
+ */
+export function unsupportedProtocolVersion(header: string | null, supported: readonly string[]): Response | null {
+  if (header === null || supported.includes(header)) return null;
+  const message = `Bad Request: Unsupported protocol version: ${header} (supported versions: ${supported.join(", ")})`;
+  return withCors(new Response(JSON.stringify({ jsonrpc: "2.0", error: { code: -32000, message }, id: null }), {
+    status: 400,
+    headers: { "Content-Type": "application/json" },
+  }));
+}

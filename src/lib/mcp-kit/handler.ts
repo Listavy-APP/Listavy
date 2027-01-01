@@ -6,7 +6,8 @@
  */
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
-import { acceptsMcp, anonymousBlocked, bearerToken, MCP_CORS_HEADERS, notAcceptable, requestOrigin, resourceUrls, unauthorized, withCors } from "./http";
+import { SUPPORTED_PROTOCOL_VERSIONS } from "@modelcontextprotocol/sdk/types.js";
+import { acceptsMcp, anonymousBlocked, bearerToken, isInitializeBody, MCP_CORS_HEADERS, notAcceptable, requestOrigin, resourceUrls, unauthorized, unsupportedProtocolVersion, withCors } from "./http";
 import { registerTools, type Gate, type ToolDef } from "./tools";
 
 export type Principal = { subject: string; clientId: string; token: string; scopes: string[]; expiresAt?: number };
@@ -56,6 +57,14 @@ export function createMcpHandler<Ctx>(ep: McpEndpoint<Ctx>) {
   async function serve(req: Request, getCtx: () => Promise<Ctx>, principal: Principal | undefined): Promise<Response> {
     // Refuse a client that lacks the Accept headers before the SDK runs: its onerror would log a client error as a server error.
     if (!acceptsMcp(req)) return notAcceptable();
+    // Same for an unsupported Mcp-Protocol-Version on a non-initialize POST. The SDK checks it only there, so initialize is exempt.
+    if (req.method === "POST") {
+      const body = await req.clone().json().catch(() => null);
+      if (!isInitializeBody(body)) {
+        const bad = unsupportedProtocolVersion(req.headers.get("mcp-protocol-version"), SUPPORTED_PROTOCOL_VERSIONS);
+        if (bad) return bad;
+      }
+    }
     const server = new McpServer({ name: ep.name, version: ep.version }, { capabilities: { tools: {} }, ...(ep.instructions ? { instructions: ep.instructions } : {}) });
     registerTools(server, ep.tools, getCtx, { gate: ep.gate, onError: ep.onError, genericError: ep.genericError });
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
