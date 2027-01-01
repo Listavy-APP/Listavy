@@ -1,5 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { providerFor } from "../_shared/payments/provider.ts";
+import { secretForEvent } from "../_shared/payments/webhook-mode.ts";
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -8,12 +9,16 @@ function json(body: unknown, status = 200) {
 Deno.serve(async (req: Request) => {
   if (req.method !== "POST") return new Response("method not allowed", { status: 405 });
 
-  const webhookSecret = Deno.env.get("STRIPE_WEBHOOK_SECRET") ?? "";
-  if (!webhookSecret.startsWith("whsec_")) return new Response("webhook not configured", { status: 503 });
+  // Each endpoint signs with its own secret: live events verify with STRIPE_WEBHOOK_SECRET, test events with STRIPE_WEBHOOK_SECRET_TEST.
+  const raw = await req.text();
+  const choice = secretForEvent(raw, {
+    live: Deno.env.get("STRIPE_WEBHOOK_SECRET") ?? "",
+    test: Deno.env.get("STRIPE_WEBHOOK_SECRET_TEST") ?? "",
+  });
+  if (!choice.ok) return new Response(choice.body, { status: choice.status });
 
   // The provider verifies the signature and normalizes the event. This function never parses provider payloads.
-  const provider = providerFor("stripe", { stripeSecretKey: "", stripeWebhookSecret: webhookSecret });
-  const raw = await req.text();
+  const provider = providerFor("stripe", { stripeSecretKey: "", stripeWebhookSecret: choice.secret });
   const result = await provider.verifyWebhook(raw, req.headers);
 
   if (result.kind === "invalid") return new Response("invalid signature", { status: 400 });
