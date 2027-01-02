@@ -103,6 +103,7 @@ const GROUPS: NavGroup[] = [
       { href: "/admin/pagos", label: es.admin.navPayments, icon: "wallet" },
       { href: "/admin/ingresos", label: es.admin.navRevenue, icon: "wallet" },
       { href: "/admin/soporte", label: es.support.adminNav, icon: "chat", badge: "soporte" },
+      { href: "/admin/pide-servicio", label: es.adminReads.requestsNav, icon: "users" },
     ],
   },
   {
