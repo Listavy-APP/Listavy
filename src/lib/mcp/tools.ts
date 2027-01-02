@@ -11,6 +11,7 @@ import {
   toServiceOut,
   type ServiceRow,
 } from "@/lib/domain/mcp-listavy";
+import { draftApprovalUrl, draftSummaryText, isBookingWindow, parseBookingDate, type DraftSnapshot } from "@/lib/domain/booking-draft";
 import { listMunicipalities } from "@/lib/data/municipalities";
 import { getProCard, listProCards } from "@/lib/data/pros";
 import { listActiveFixedServices, listFixedServicePros } from "@/lib/data/fixed";
@@ -141,6 +142,75 @@ export const getBookingStatus = defineTool<ListavyCtx, { job_id: z.ZodString }>(
   },
 });
 
+/**
+ * Prepares a fixed-price booking draft for the signed-in user. Write tool, OAuth only (no public flag, so the kit
+ * answers 401 without a token). It never books and never takes payment: the draft is a snapshot the customer
+ * approves inside Listavy, where the pro can still be changed before payment.
+ */
+export const startBooking = defineTool<ListavyCtx, { service_id: z.ZodString; pro_id: z.ZodString; city: typeof CITY; date: z.ZodString; window: z.ZodString }>({
+  name: "start_booking",
+  title: "Preparar reserva / Prepare booking",
+  description:
+    "Prepara una reserva de servicio a precio fijo para tu cuenta. No la confirma ni cobra: la revisas y apruebas en Listavy, donde puedes cambiar de profesional antes de pagar. " +
+    "Prepare a fixed-price booking in your account. It does not confirm or charge: you review and approve it in Listavy, where you can change the pro before paying.",
+  input: {
+    service_id: ID.describe("Id del servicio a precio fijo. Fixed-price service id."),
+    pro_id: ID.describe("Id del profesional que ofrece ese servicio. Pro id offering that service."),
+    city: CITY,
+    date: z.string().describe("Fecha YYYY-MM-DD, hasta 60 días. Date YYYY-MM-DD, up to 60 days ahead."),
+    window: z.string().describe("Horario: morning, afternoon o evening. Time window: morning, afternoon or evening."),
+  },
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  run: async (ctx, args) => {
+    if (!isUuid(args.service_id)) throw new ToolError("El id del servicio no es válido. Invalid service id.");
+    if (!isUuid(args.pro_id)) throw new ToolError("El id del profesional no es válido. Invalid pro id.");
+    const date = parseBookingDate(args.date);
+    if (!date) throw new ToolError("La fecha debe ser YYYY-MM-DD. Date must be YYYY-MM-DD.");
+    if (!isBookingWindow(args.window)) throw new ToolError("El horario debe ser morning, afternoon o evening. Window must be morning, afternoon or evening.");
+    const municipality = await municipalityForCity(ctx.db, args.city);
+    if (!municipality) throw new ToolError("No hay municipio para esa ciudad. No municipality for that city.");
+
+    const { data: draftId, error } = await ctx.db.rpc("prepare_booking_draft", {
+      p_service_id: args.service_id,
+      p_pro_id: args.pro_id,
+      p_municipality_id: municipality,
+      p_date: date,
+      p_window: args.window,
+    });
+    if (error) {
+      // Intended gate messages are raised with P0001 or 22023. Anything else is an unexpected failure.
+      if (error.code === "P0001" || error.code === "22023") throw new ToolError(error.message);
+      throw new Error(`prepare_booking_draft: ${error.message}`);
+    }
+
+    const { data: row, error: readErr } = await ctx.db
+      .from("booking_drafts")
+      .select("id,status,snap_service_name_es,snap_pro_name,snap_pro_zone,scheduled_date,scheduled_window,snap_price_dop,confirmed_at")
+      .eq("id", draftId as string)
+      .maybeSingle();
+    if (readErr) throw new Error(`booking_drafts: ${readErr.message}`);
+    if (!row) throw new Error("booking_drafts: draft not visible after prepare");
+    const r = row as {
+      id: string; status: string; snap_service_name_es: string; snap_pro_name: string; snap_pro_zone: string;
+      scheduled_date: string; scheduled_window: DraftSnapshot["scheduled_window"]; snap_price_dop: number; confirmed_at: string | null;
+    };
+    const snapshot: DraftSnapshot = {
+      id: r.id,
+      status: r.status,
+      service_name: r.snap_service_name_es,
+      pro_name: r.snap_pro_name,
+      zone: r.snap_pro_zone,
+      scheduled_date: r.scheduled_date,
+      scheduled_window: r.scheduled_window,
+      total_dop: r.snap_price_dop,
+      confirmed: r.confirmed_at !== null,
+    };
+    const approvalUrl = draftApprovalUrl(r.id);
+    const text = `${draftSummaryText(snapshot)}\n\nAprobar en Listavy / Approve in Listavy: ${approvalUrl}`;
+    return { text, data: { draft: snapshot, approval_url: approvalUrl, booked: false, paid: false } };
+  },
+});
+
 async function municipalityForCity(db: SupabaseClient, city: City): Promise<string | null> {
   const list = await listMunicipalities(db);
   const hit = list.find((m) => m.legacyCity === city);
@@ -153,6 +223,7 @@ export const listavyTools: ToolDef<ListavyCtx>[] = [
   searchPros as unknown as ToolDef<ListavyCtx>,
   getProProfile as unknown as ToolDef<ListavyCtx>,
   getBookingStatus as unknown as ToolDef<ListavyCtx>,
+  startBooking as unknown as ToolDef<ListavyCtx>,
 ];
 
 export type { ToolOutput };

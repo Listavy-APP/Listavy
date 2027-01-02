@@ -11,22 +11,8 @@ export function authorizationServer(): string {
   return `${supabaseUrl().replace(/\/+$/, "")}/auth/v1`;
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-export type Claims = { sub?: unknown; role?: unknown; aud?: unknown; client_id?: unknown; exp?: unknown; scope?: unknown };
-
-/** Pure check of verified claims: an OAuth client token, for a signed-in user, not expired. */
-export function principalFromClaims(claims: Claims | null | undefined, token: string): Principal | null {
-  if (!claims) return null;
-  const sub = typeof claims.sub === "string" ? claims.sub : "";
-  const aud = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
-  const clientId = typeof claims.client_id === "string" ? claims.client_id.trim() : "";
-  if (!UUID.test(sub) || claims.role !== "authenticated" || !aud.includes("authenticated") || !clientId) return null;
-  const exp = typeof claims.exp === "number" ? claims.exp : undefined;
-  if (exp !== undefined && exp * 1000 <= Date.now()) return null;
-  const scopes = typeof claims.scope === "string" ? claims.scope.split(/\s+/).filter(Boolean) : [];
-  return { subject: sub, clientId, token, scopes, expiresAt: exp };
-}
+export { principalFromClaims, type Claims } from "@/lib/domain/mcp-claims";
+import { principalFromClaims, type Claims } from "@/lib/domain/mcp-claims";
 
 /** Verifies the signature (JWKS), the claim rules, then that the session still exists (revocation takes effect at once). */
 export async function verifyListavyToken(token: string): Promise<Principal | null> {
