@@ -42,8 +42,8 @@ export default async function ConsentPage({ searchParams }: { searchParams: Prom
     <main className="mx-auto flex min-h-dvh max-w-sm flex-col justify-center px-6 py-10">
       <h1 className="text-2xl font-bold">Conectar Listavy</h1>
       <p className="mt-3 text-[17px]">{clientName} quiere ver servicios, precios, perfiles y el estado de tus reservas en Listavy.</p>
-      <p className="mt-1 text-sm text-gray-600">Volverá a {host}. Solo lectura: no puede reservar, pagar ni enviar mensajes.</p>
-      <p className="mt-2 text-sm text-gray-600">{clientName} wants to view services, prices, pro profiles and your booking status. Read-only: it cannot book, pay or send messages.</p>
+      <p className="mt-1 text-sm text-gray-600">Volverá a {host}. No puede pagar ni enviar mensajes. Puede preparar una reserva, que tú revisas y apruebas en Listavy.</p>
+      <p className="mt-2 text-sm text-gray-600">{clientName} wants to view services, prices, pro profiles and your booking status. It cannot pay or send messages. It can prepare a booking that you review and approve in Listavy.</p>
 
       <form action={decideConsent} className="mt-6 flex flex-col gap-3">
         <input type="hidden" name="authorization_id" value={details.authorization_id} />

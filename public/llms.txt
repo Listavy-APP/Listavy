@@ -18,10 +18,11 @@
 
 ## Acceso para agentes (MCP)
 
-- Endpoint MCP: https://listavy.com/api/mcp (Streamable HTTP, solo lectura).
+- Endpoint MCP: https://listavy.com/api/mcp (Streamable HTTP; catálogo y estado en solo lectura).
 - Tarjeta del servidor MCP: https://listavy.com/api/mcp/server-card
 - Herramientas públicas, sin iniciar sesión: search_services, get_service, search_pros y get_pro_profile. Devuelven solo los servicios a precio fijo que Listavy publica con precio exacto, y perfiles de profesionales.
 - get_booking_status solo funciona con OAuth: el usuario debe iniciar sesión para ver el estado de su reserva.
+- start_booking (solo OAuth) prepara una reserva de precio fijo en la cuenta del usuario. No la confirma ni cobra: el usuario la revisa, la aprueba y paga dentro de Listavy.
 - El pago siempre se completa dentro del flujo de Listavy. Un agente no debe pedir datos de pago ni pagar en nombre del usuario.
 
 ## Key pages
