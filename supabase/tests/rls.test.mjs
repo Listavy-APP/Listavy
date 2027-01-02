@@ -6237,6 +6237,124 @@ await check("clients cannot write or alter the deal trail", async () => {
   assert.equal(kept, 0);
 });
 
+// 0131 booking drafts (start_booking). Own fixtures: a homeowner, two approved pros, one fixed service.
+const DRAFT_HO = "00000000-0000-0000-0000-00000000b001";
+const DRAFT_PRO = "00000000-0000-0000-0000-00000000b002";
+const DRAFT_PRO_2 = "00000000-0000-0000-0000-00000000b003";
+const DRAFT_SVC = "00000000-0000-0000-0000-00000000b004";
+let draftMunicipality;
+// Dates are computed as the superuser and passed as literals. authenticated has no execute grant on santo_domingo_today.
+const draftToday = (await db.query("select public.santo_domingo_today()::text as d")).rows[0].d;
+const dayPlus = (n) => `'${new Date(Date.parse(draftToday) + n * 86400000).toISOString().slice(0, 10)}'`;
+const tomorrow = dayPlus(1);
+await db.exec(`
+  insert into auth.users (id, phone) values
+    ('${DRAFT_HO}', '+18095550101'), ('${DRAFT_PRO}', '+18095550102'), ('${DRAFT_PRO_2}', '+18095550103');
+  update public.profiles set role = 'pro' where id in ('${DRAFT_PRO}', '${DRAFT_PRO_2}');
+  insert into public.pros (id, trade, zone, price_min_dop, price_max_dop, verification_status, available, is_demo)
+    values ('${DRAFT_PRO}', 'plumber', 'Piantini', 1000, 2000, 'approved', true, false),
+           ('${DRAFT_PRO_2}', 'plumber', 'Naco', 1000, 2000, 'approved', true, false);
+  update public.profiles set full_name = 'TEST Pro Draft' where id = '${DRAFT_PRO}';
+  insert into public.fixed_services (id, trade, slug, name_es, includes_es, price_dop, active)
+    values ('${DRAFT_SVC}', 'plumber', 'test-draft-svc', 'TEST Cambio de llave', 'TEST incluye llave', 1500, true);
+  insert into public.pro_fixed_services (pro_id, fixed_service_id)
+    values ('${DRAFT_PRO}', '${DRAFT_SVC}'), ('${DRAFT_PRO_2}', '${DRAFT_SVC}');
+`);
+draftMunicipality = (await db.query("select id from public.municipalities where legacy_city = 'santo_domingo' limit 1")).rows[0].id;
+
+// Prepare, as the signed-in owner. Returns the draft id.
+const prepareAs = (uid, pro, date = tomorrow, win = "'morning'") => asUser(uid,
+  `select public.prepare_booking_draft('${DRAFT_SVC}', '${pro}', '${draftMunicipality}', ${date}, ${win}) as id`,
+).then((r) => r.rows[0].id);
+
+let draftId;
+await check("start_booking prepares a draft in the caller's account with the disclosed snapshot, and books nothing", async () => {
+  draftId = await prepareAs(DRAFT_HO, DRAFT_PRO);
+  const d = (await db.query(
+    `select homeowner_id, status, snap_service_name_es, snap_pro_name, snap_pro_zone, snap_price_dop, job_id, confirmed_pro_id
+       from public.booking_drafts where id = '${draftId}'`,
+  )).rows[0];
+  assert.equal(d.homeowner_id, DRAFT_HO);
+  assert.equal(d.status, "prepared");
+  assert.equal(d.snap_service_name_es, "TEST Cambio de llave");
+  assert.equal(d.snap_pro_name, "TEST Pro Draft");
+  assert.equal(d.snap_pro_zone, "Piantini");
+  assert.equal(d.snap_price_dop, 1500);
+  assert.equal(d.job_id, null);
+  assert.equal(d.confirmed_pro_id, null);
+  const jobs = (await db.query(`select count(*)::int as n from public.jobs where homeowner_id = '${DRAFT_HO}'`)).rows[0].n;
+  assert.equal(jobs, 0, "prepare creates no job");
+});
+
+await check("start_booking refuses a pro who is not approved", async () => {
+  await assert.rejects(prepareAs(DRAFT_HO, PENDING_PRO), /no está disponible/);
+});
+
+await check("start_booking refuses a pro who did not opt into the service", async () => {
+  await assert.rejects(prepareAs(DRAFT_HO, OUTSIDER_PRO), /no ofrece este servicio/);
+});
+
+await check("start_booking refuses a date outside the window and an unknown window", async () => {
+  await assert.rejects(prepareAs(DRAFT_HO, DRAFT_PRO, dayPlus(-1)), /hoy o posterior/);
+  await assert.rejects(prepareAs(DRAFT_HO, DRAFT_PRO, tomorrow, "'noche'"), /Horario no válido/);
+});
+
+await check("no other account can read, confirm, or approve a draft it does not own", async () => {
+  assert.equal((await asUser(HOMEOWNER, `select id from public.booking_drafts where id = '${draftId}'`)).rows.length, 0);
+  await assert.rejects(asUser(HOMEOWNER, `select public.approve_booking_draft('${draftId}')`), /No encontramos esa reserva/);
+  await assert.rejects(asUser(HOMEOWNER, `select public.confirm_booking_draft_pro('${draftId}', '${DRAFT_PRO}')`), /No encontramos esa reserva/);
+});
+
+await check("a pro cannot read drafts, and clients cannot insert one for another account", async () => {
+  assert.equal((await asUser(DRAFT_PRO, `select id from public.booking_drafts where id = '${draftId}'`)).rows.length, 0);
+  await assert.rejects(
+    asUser(DRAFT_HO, `insert into public.booking_drafts (homeowner_id, fixed_service_id, pro_id, municipality_id, scheduled_date, scheduled_window, snap_service_name_es, snap_service_includes, snap_pro_name, snap_pro_zone, snap_price_dop)
+      values ('${HOMEOWNER}', '${DRAFT_SVC}', '${DRAFT_PRO}', '${draftMunicipality}', ${tomorrow}, 'morning', 'x', 'x', 'x', 'x', 1)`),
+    /permission denied|row-level security/,
+  );
+});
+
+await check("approve is refused until the human confirms the pro named in the snapshot", async () => {
+  await assert.rejects(asUser(DRAFT_HO, `select public.approve_booking_draft('${draftId}')`), /Confirma el profesional/);
+  await assert.rejects(asUser(DRAFT_HO, `select public.confirm_booking_draft_pro('${draftId}', '${DRAFT_PRO_2}')`), /no coincide/);
+});
+
+await check("confirm, then approve books through the normal fixed-price path and records the receipt", async () => {
+  await asUser(DRAFT_HO, `select public.confirm_booking_draft_pro('${draftId}', '${DRAFT_PRO}')`);
+  const jobId = (await asUser(DRAFT_HO, `select public.approve_booking_draft('${draftId}') as id`)).rows[0].id;
+  const d = (await db.query(`select status, job_id, confirmed_pro_id from public.booking_drafts where id = '${draftId}'`)).rows[0];
+  assert.equal(d.status, "converted");
+  assert.equal(d.job_id, jobId);
+  assert.equal(d.confirmed_pro_id, DRAFT_PRO);
+  const j = (await db.query(`select homeowner_id, status, fixed_service_id from public.jobs where id = '${jobId}'`)).rows[0];
+  assert.equal(j.homeowner_id, DRAFT_HO);
+  assert.equal(j.fixed_service_id, DRAFT_SVC);
+  assert.equal(j.status, "accepted", "the normal fixed-price path books the job");
+  await assert.rejects(asUser(DRAFT_HO, `select public.approve_booking_draft('${draftId}')`), /ya no se puede aprobar/);
+});
+
+await check("swapping the pro before payment rewrites the snapshot and clears the confirmation", async () => {
+  const d2 = await prepareAs(DRAFT_HO, DRAFT_PRO, dayPlus(2), "'afternoon'");
+  await asUser(DRAFT_HO, `select public.confirm_booking_draft_pro('${d2}', '${DRAFT_PRO}')`);
+  await asUser(DRAFT_HO, `select public.swap_booking_draft_pro('${d2}', '${DRAFT_PRO_2}')`);
+  const d = (await db.query(
+    `select pro_id, snap_pro_name, snap_pro_zone, confirmed_pro_id, confirmed_at from public.booking_drafts where id = '${d2}'`,
+  )).rows[0];
+  assert.equal(d.pro_id, DRAFT_PRO_2);
+  assert.equal(d.snap_pro_zone, "Naco");
+  assert.equal(d.confirmed_pro_id, null);
+  assert.equal(d.confirmed_at, null);
+  await assert.rejects(asUser(DRAFT_HO, `select public.approve_booking_draft('${d2}')`), /Confirma el profesional/);
+});
+
+await check("cancel is owner-only and only while the draft is still prepared", async () => {
+  const d3 = await prepareAs(DRAFT_HO, DRAFT_PRO, dayPlus(3));
+  await assert.rejects(asUser(HOMEOWNER, `select public.cancel_booking_draft('${d3}')`), /No se puede cancelar/);
+  await asUser(DRAFT_HO, `select public.cancel_booking_draft('${d3}')`);
+  const st = (await db.query(`select status from public.booking_drafts where id = '${d3}'`)).rows[0].status;
+  assert.equal(st, "cancelled");
+});
+
 await db.close();
 
 // A known-red entry must match a check that runs. Otherwise the list has gone stale.

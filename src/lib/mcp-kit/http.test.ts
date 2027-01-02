@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { acceptsMcp, isInitializeBody, notAcceptable, unsupportedProtocolVersion } from "./http.ts";
+import { acceptsMcp, anonymousBlocked, isInitializeBody, notAcceptable, unsupportedProtocolVersion } from "./http.ts";
 
 const req = (accept?: string) => new Request("https://listavy.com/api/mcp", { method: "POST", headers: accept === undefined ? {} : { accept } });
 
@@ -42,3 +42,10 @@ assert.equal(isInitializeBody({ jsonrpc: "2.0", id: 1, method: "tools/list" }), 
 assert.equal(isInitializeBody(null), false);
 
 console.log("mcp-kit http tests passed");
+
+// start_booking is a write tool and is not marked public, so an anonymous call is refused before the tool runs.
+const call = (name: string) => ({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name } });
+const tools = [{ name: "search_services", public: true }, { name: "start_booking" }];
+assert.equal(anonymousBlocked(call("start_booking"), tools), true, "anonymous start_booking is refused");
+assert.equal(anonymousBlocked(call("search_services"), tools), false, "public catalog tools stay open");
+assert.equal(anonymousBlocked([call("search_services"), call("start_booking")], tools), true, "a batch with a write tool is refused");
