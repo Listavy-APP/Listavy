@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { flushSessionCookies } from "@/lib/supabase/browser";
 
 /**
  * Phone sign-in with a one-time code delivered over SMS (Twilio Verify).
@@ -48,6 +49,7 @@ export async function verifyWhatsAppCode(
 ): Promise<void> {
   const { error } = await supabase.auth.verifyOtp({ phone, token, type: "sms" });
   if (error) throw error;
+  await flushSessionCookies();
 }
 
 /**
@@ -71,6 +73,7 @@ export async function sendEmailLoginCode(
 
 export async function verifyEmailLoginCode(supabase: SupabaseClient, email: string, token: string): Promise<void> {
   const { error } = await supabase.auth.verifyOtp({ email, token, type: "email" });
+  await flushSessionCookies();
   if (error) throw error;
 }
 
@@ -86,9 +89,11 @@ export async function reviewerLoginFallback(supabase: SupabaseClient, email: str
     access_token: data.access_token,
     refresh_token: data.refresh_token,
   });
+  await flushSessionCookies();
   return !setError;
 }
 
 export async function signOut(supabase: SupabaseClient): Promise<void> {
   await supabase.auth.signOut();
+  await flushSessionCookies();
 }

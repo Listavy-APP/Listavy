@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { es } from "@/lib/i18n/es";
 import { useDialog } from "@/components/useDialog";
-import { createSupabaseBrowserClient } from "@/lib/supabase/browser";
+import { createSupabaseBrowserClient, flushSessionCookies } from "@/lib/supabase/browser";
 
 /**
  * Two-step confirmation. The delete-account Edge Function enforces the rules
@@ -35,6 +35,7 @@ export function DeleteAccount() {
         throw new Error(msg);
       }
       await supabase.auth.signOut();
+      await flushSessionCookies();
       router.replace("/");
       router.refresh();
     } catch (err) {
