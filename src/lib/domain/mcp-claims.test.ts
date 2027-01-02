@@ -11,7 +11,8 @@ assert.equal(ok.subject, SUB);
 assert.equal(ok.clientId, "client-abc");
 
 // App or browser session token: no client_id claim, refused.
-const { client_id: _omit, ...appSession } = base;
+const appSession: Partial<typeof base> = { ...base };
+delete appSession.client_id;
 assert.equal(principalFromClaims(appSession, "tok"), null);
 assert.equal(principalFromClaims({ ...base, client_id: "   " }, "tok"), null);
 
