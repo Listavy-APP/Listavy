@@ -7,7 +7,7 @@ import { PhoneField } from "@/components/PhoneField";
 import { DEFAULT_PHONE_COUNTRY, composePhone, phoneLengthError } from "@/lib/domain/countries";
 import { formatPhoneDisplay } from "@/lib/domain/phone";
 import { es } from "@/lib/i18n/es";
-import { createSupabaseBrowserClient } from "@/lib/supabase/browser";
+import { createSupabaseBrowserClient, flushSessionCookies } from "@/lib/supabase/browser";
 
 type Step = "phone" | "code";
 
@@ -88,6 +88,7 @@ export function PhoneChangeForm({ initialPhone }: { initialPhone: string | null 
     try {
       const supabase = createSupabaseBrowserClient();
       const { error: err } = await supabase.auth.verifyOtp({ phone: pending, token: code, type: "phone_change" });
+      await flushSessionCookies();
       if (err) {
         setError(es.phoneChange.verifyFailed);
         inFlight.current = false;
