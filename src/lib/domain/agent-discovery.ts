@@ -15,7 +15,7 @@ export const MCP_CARD_SCHEMA = "https://static.modelcontextprotocol.io/schemas/v
 /** SEP-2127 description limit. Honest about the split: catalog public, bookings OAuth only. */
 export const MCP_DESCRIPTION_MAX = 100;
 export const MCP_SERVER_DESCRIPTION =
-  "Catálogo público de servicios y profesionales de Listavy. Estado de reservas solo con OAuth.";
+  "Catálogo público de Listavy. Estado y preparación de reservas solo con OAuth.";
 
 /** Representative Spanish queries for the AI catalog (2 to 5). */
 export const AI_CATALOG_QUERIES = [
@@ -47,7 +47,7 @@ export function buildAiCatalog() {
         identifier: "urn:air:listavy.com:mcp",
         displayName: "Listavy MCP",
         description:
-          "Servicios a precio fijo y profesionales verificados en República Dominicana. Solo lectura. El estado de reservas requiere iniciar sesión con OAuth.",
+          "Servicios a precio fijo y profesionales verificados en República Dominicana. Catálogo y estado en solo lectura. Preparar una reserva requiere iniciar sesión con OAuth; el cliente la aprueba y paga en Listavy.",
         type: "application/mcp-server-card+json",
         url: MCP_SERVER_CARD_URL,
         queries: AI_CATALOG_QUERIES,
