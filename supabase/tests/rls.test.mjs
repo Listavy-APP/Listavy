@@ -6152,6 +6152,91 @@ await check("RLS review: anon reads only public pros columns, never stripe_accou
   });
 });
 
+// 0130 deal trail. Each check uses its own job so counts do not collide with fixtures.
+const TRAIL_JOB = "10000000-0000-0000-0000-00000000a001";
+const TRAIL_LOST_JOB = "10000000-0000-0000-0000-00000000a002";
+await db.exec(`
+  insert into public.jobs (id, homeowner_id, trade, zone, description)
+    values ('${TRAIL_JOB}', '${HOMEOWNER}', 'plumber', 'Piantini', 'TEST: trail offer');
+  insert into public.jobs (id, homeowner_id, trade, zone, description)
+    values ('${TRAIL_LOST_JOB}', '${HOMEOWNER}', 'plumber', 'Piantini', 'TEST: trail lost');
+`);
+
+await check("deal trail keeps the old amount when a priced quote changes", async () => {
+  await db.exec(`
+    insert into public.quotes (job_id, pro_id, amount_dop, status)
+      values ('${TRAIL_JOB}', '${PRO}', 5000, 'sent');
+    update public.quotes set amount_dop = 6000 where job_id = '${TRAIL_JOB}' and pro_id = '${PRO}';
+  `);
+  const r = (await db.query(
+    `select kind, amount_dop, amount_before_dop from public.job_deal_events
+      where job_id = '${TRAIL_JOB}' order by occurred_at, id`,
+  )).rows;
+  const offered = r.filter((e) => e.kind === "quote_offered" && e.amount_dop === 5000);
+  const amended = r.filter((e) => e.kind === "quote_amended" && e.amount_dop === 6000 && e.amount_before_dop === 5000);
+  assert.equal(offered.length, 1, "first offer recorded once");
+  assert.equal(amended.length, 1, "amendment keeps the previous amount");
+});
+
+await check("deal trail records a revision as its own event", async () => {
+  await db.exec(`
+    insert into public.quotes (job_id, pro_id, amount_dop, status, revision_of)
+      select '${TRAIL_JOB}', '${PRO}', 7000, 'sent', id from public.quotes
+        where job_id = '${TRAIL_JOB}' and pro_id = '${PRO}' and revision_of is null;
+  `);
+  const n = (await db.query(
+    `select count(*)::int as n from public.job_deal_events where job_id = '${TRAIL_JOB}' and kind = 'quote_revised' and amount_dop = 7000`,
+  )).rows[0].n;
+  assert.equal(n, 1);
+});
+
+await check("deal trail records agreement when a quote is approved", async () => {
+  const qid = (await db.query(
+    `select id from public.quotes where job_id = '${TRAIL_JOB}' and revision_of is null`,
+  )).rows[0].id;
+  await db.exec(`update public.jobs set approved_quote_id = '${qid}' where id = '${TRAIL_JOB}'`);
+  const r = (await db.query(
+    `select amount_dop, pro_id from public.job_deal_events where job_id = '${TRAIL_JOB}' and kind = 'agreed'`,
+  )).rows;
+  assert.equal(r.length, 1);
+  assert.equal(r[0].amount_dop, 6000);
+  assert.equal(r[0].pro_id, PRO);
+});
+
+await check("deal trail records lost when a job closes without agreement", async () => {
+  await db.exec(`update public.jobs set status = 'cancelled' where id = '${TRAIL_LOST_JOB}'`);
+  const n = (await db.query(
+    `select count(*)::int as n from public.job_deal_events where job_id = '${TRAIL_LOST_JOB}' and kind = 'lost'`,
+  )).rows[0].n;
+  assert.equal(n, 1);
+});
+
+await check("homeowner and assigned pro read the trail; outsider pro does not", async () => {
+  assert.ok((await asUser(HOMEOWNER, `select id from public.job_deal_events where job_id = '${TRAIL_JOB}'`)).rows.length > 0);
+  const pro = (await asUser(PRO, `select kind from public.job_deal_events where job_id = '${TRAIL_JOB}'`)).rows;
+  assert.ok(pro.length > 0);
+  assert.equal((await asUser(OUTSIDER_PRO, `select id from public.job_deal_events where job_id = '${TRAIL_JOB}'`)).rows.length, 0);
+});
+
+await check("lost events stay hidden from pros (null pro_id)", async () => {
+  assert.equal((await asUser(PRO, `select id from public.job_deal_events where job_id = '${TRAIL_LOST_JOB}'`)).rows.length, 0);
+  assert.ok((await asUser(HOMEOWNER, `select id from public.job_deal_events where job_id = '${TRAIL_LOST_JOB}'`)).rows.length > 0);
+});
+
+await check("clients cannot write or alter the deal trail", async () => {
+  await assert.rejects(
+    asUser(HOMEOWNER, `insert into public.job_deal_events (job_id, kind) values ('${TRAIL_JOB}', 'agreed')`),
+    /permission denied|row-level security/,
+  );
+  // No update or delete policy exists, so RLS filters these to zero rows (no error). The row must not change.
+  const upd = await asUser(HOMEOWNER, `update public.job_deal_events set amount_dop = 1 where job_id = '${TRAIL_JOB}'`);
+  assert.equal(upd.affectedRows, 0, "client update touches no trail rows");
+  const del = await asUser(HOMEOWNER, `delete from public.job_deal_events where job_id = '${TRAIL_JOB}'`);
+  assert.equal(del.affectedRows, 0, "client delete removes no trail rows");
+  const kept = (await db.query(`select count(*)::int as n from public.job_deal_events where job_id = '${TRAIL_JOB}' and amount_dop = 1`)).rows[0].n;
+  assert.equal(kept, 0);
+});
+
 await db.close();
 
 // A known-red entry must match a check that runs. Otherwise the list has gone stale.
